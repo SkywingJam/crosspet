@@ -1,45 +1,14 @@
-// 摸头 / 戳的反馈记录（app/mac/Reactions.swift）：记不记、记到哪、记成什么样、超过 200 行截回 100 行。
+// 摸头 / 戳的反馈记录（app/mac/Reactions.swift）：客户端名、记成什么样、超过 200 行截回 100 行（记不记、记到哪在页面，message_event.test.js 测）。
 // tests/reactions_mac.sh 把它和 Reactions.swift 一起编（顶层代码要在叫 main.swift 的文件里）
 import Foundation
 
 var failures: [String] = []
 func check(_ ok: Bool, _ what: String) { if !ok { failures.append(what) } }
 
-// 记不记、记到哪（target）
-func t(_ action: String = "pat", _ character: String = "aria", main: Bool = true, reportTo: String? = nil,
-       guest: String? = nil, from: (client: String, id: String)? = nil) -> String {
-    guard let r = Reactions.target(action: action, character: character, isMain: main, reportTo: reportTo, guest: guest, from: from) else { return "-" }
-    return "\(r.client)|\(r.messageId)"
-}
-let msg = (client: "demo", id: "12")
-// 没写 reportTo：只在她是消息换来的主桌宠时记，记到那条消息的客户端
-check(t(guest: "aria", from: msg) == "demo|12", "pat on the message guest: \(t(guest: "aria", from: msg))")
-check(t("poke", guest: "aria", from: msg) == "demo|12", "poke on the message guest")
-check(t(guest: nil, from: msg) == "-", "switched away / switched in by hand: not recorded")
-check(t(guest: "bea", from: msg) == "-", "the guest is someone else")
-check(t(main: false, guest: "aria", from: msg) == "-", "a companion of the same character is not the message guest")
-check(t("drag", guest: "aria", from: msg) == "-", "other interactions are not recorded")
-check(t(guest: "aria", from: nil) == "-", "no message source")
-// 写了 reportTo：不管怎么出现的都记到它；消息 id 只在她是消息换来的主桌宠时填
-check(t(reportTo: "demo2") == "demo2|", "reportTo, switched in by hand: \(t(reportTo: "demo2"))")
-check(t(main: false, reportTo: "demo2") == "demo2|", "reportTo, companion")
-check(t(reportTo: "demo2", guest: "aria", from: msg) == "demo2|12", "reportTo and the message guest: the message id goes along")
-check(t(main: false, reportTo: "demo2", guest: "aria", from: msg) == "demo2|", "reportTo, companion while the main one is the guest")
-check(t("poke", "bea", reportTo: "demo2", guest: "aria", from: msg) == "demo2|", "reportTo, another character than the guest")
-check(t("drag", reportTo: "demo2") == "-", "reportTo: other interactions still not recorded")
-check(t(reportTo: "", guest: "aria", from: msg) == "demo|12", "empty reportTo counts as not written")
-check(t(reportTo: "../x") == "-" && t(reportTo: "..") == "-", "reportTo with a path is refused")
-check(Reactions.validClient("regeneration") == "regeneration" && Reactions.validClient(String(repeating: "x", count: 65)) == nil, "validClient")
-
-// id：字符串照抄，数字转字符串，没有就是空串
-check(Reactions.messageId("12") == "12", "string id")
-check(Reactions.messageId(NSNumber(value: 12)) == "12", "int id: \(Reactions.messageId(NSNumber(value: 12)))")
-check(Reactions.messageId(NSNumber(value: 1.5)) == "1.5", "float id")
-check(Reactions.messageId(nil) == "", "missing id")
-check(Reactions.messageId(NSNumber(value: true)) == "", "bool id")
-// JSON 里来的数字
-let parsed = try! JSONSerialization.jsonObject(with: Data(#"{"id": 42}"#.utf8)) as! [String: Any]
-check(Reactions.messageId(parsed["id"]) == "42", "json int id: \(Reactions.messageId(parsed["id"]))")
+// 客户端名：能当文件名开头的才认
+check(Reactions.validClient("regeneration") == "regeneration", "plain client")
+check(Reactions.validClient("../x") == nil && Reactions.validClient("..") == nil && Reactions.validClient("") == nil && Reactions.validClient(nil) == nil, "paths and empty are refused")
+check(Reactions.validClient(String(repeating: "x", count: 65)) == nil, "too long")
 
 // 写一行：字段齐全，追加
 let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("reactions-test-\(UUID().uuidString)/state")

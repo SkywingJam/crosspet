@@ -1,5 +1,5 @@
 #!/bin/bash
-# 摸头 / 戳的反馈记录（macOS 外壳 Reactions.swift）：记不记、记到哪、格式、截断
+# 摸头 / 戳的反馈记录（macOS 外壳 Reactions.swift）：客户端名、格式、截断
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TMP=$(mktemp -d)

@@ -582,24 +582,56 @@ setInterval(() => {
   if (r.say) remindBreak(r.say)
 }, 60000)
 
-// ---- 外部消息（状态文件里 event 是 "Message"；收不收、说哪句、保底多久在 message-event.js，格式见 docs/架构.md）----
-// 外壳读到后先调 playMessage：收下就返回保底毫秒数，外壳再把主桌宠换成她（换角色的冒烟完了在 setCharacter 里演）；
-// 不收返回原因（外壳记日志）。保底时间里这个角色收到的 AI 状态只记下、不演（playCharState），时间到了回到常态，之后照常
+// ---- 外部消息（状态文件里 event 是 "Message"；判断都在 message-event.js，格式见 docs/架构.md「外部消息」）----
+// 主桌宠不换。外壳读到后调主桌宠页面的 playMessage(角色, 状态, 客户端)：收下就返回在谁身上演，不收返回原因（外壳记日志）——
+//   main     主桌宠就是她：就在主桌宠身上演
+//   pet      已经有一只额外的她（「叫她出来」的、集合来的、干活冒出来的、上一条叫来的）：交给那只演（companionCall showMessage）
+//   pending  她正被叫来、还没登场：登场时演这条
+//   call     桌面上没有她：临时叫出一只（visits，和「叫她出来」同一套 gathered 名单，但不存进 crosspet-gathered，重启后不再叫回来），
+//            companions 列表里这只带 message，外壳交给她的页面（setRole），她登场时演这条、不打招呼
+// 临时那只什么时候走见 tickVisits；摸头 / 戳记不记见 noteTouch。演着的几秒里，演她的那只收到的 AI 状态只记下、不演（playCharState），
+// 演完回到常态（主桌宠演消息时也一样：不然一句话还没看清就被正在干活的 AI 的动作盖掉）
 const MESSAGE_SEEN_KEY = 'crosspet-message-seen'
-const MESSAGE_WAIT = 3000   // 等换成她最多等这么久；过了还没换成（外壳没换、被别的换走）就不演了，免得以后换到她时突然冒出来
+const MESSAGE_WAIT = 3000   // 排着的消息最多等这么久开演；过了还没轮到（她被换走、窗口没开起来）就不演了，免得之后突然冒出来
 let messageQueued = null, messageUntil = 0
-function playMessage(character, s) {
+const visits = {}           // 临时叫出来的：角色 → MessageEvent.newVisit 的记录
+const arrivals = {}         // 正叫来、登场时要演的：角色 → { id, client, pose, line, holdMs, at }（companions 列表发出去就清掉）
+const ARRIVAL_WAIT = 30_000 // 叫了这么久还没登场（被别的打断）就不演了，免得之后叫她出来时冒出一句旧话
+let messageOnMain = null    // 主桌宠正演着 / 演过的消息 { character, id, client }：主桌宠换成别人就清掉（反馈记录填 message_id 用）
+const messageOnPet = {}     // 额外那只（窗口 id）演着 / 演过的消息 { character, id, client }：那只走了就清掉
+let userIdleSec = 0         // 外壳每 5 秒交来：你多久没碰键盘鼠标（setUserIdle；Windows 外壳不交，一直是 0）
+function setUserIdle(sec) { userIdleSec = Math.max(0, Number(sec) || 0) }
+function playMessage(character, s, client) {
   if (role !== 'main') return 'companion'
   let seen = []
   try { seen = JSON.parse(localStorage.getItem(MESSAGE_SEEN_KEY)) || [] } catch {}
   const m = MessageEvent.accept({ character, s, characters: manifest.characters, seen, pick })
   if (m.skip) { noteVerdict(character, s, 'message-' + m.skip); return m.skip }
   try { localStorage.setItem(MESSAGE_SEEN_KEY, JSON.stringify(MessageEvent.remember(seen, m.id))) } catch {}
-  noteVerdict(character, s, 'message')
-  messageQueued = { ...m, character, at: Date.now() }
-  if (egg) setCharacter(character, true)   // 正演着彩蛋：收掉彩蛋再演（外壳看她已经是当前角色，不会再换）
-  else if (charId === character && !characterTimer) startMessage()
-  return m.holdMs
+  const nowMs = Date.now(), msg = { id: m.id, pose: m.pose, line: m.line, holdMs: m.holdMs }
+  const from = { character, id: m.id, client: typeof client === 'string' ? client : '' }
+  const r = MessageEvent.route({ character, main: mainCharacter(), pets: companionsState?.pets, gathered })
+  noteVerdict(character, s, 'message-' + r.on)
+  if (r.on === 'main') {
+    messageOnMain = from
+    messageQueued = { ...msg, character, at: nowMs }
+    if (egg) setCharacter(character, true)   // 正演着彩蛋（她是彩蛋的主人）：收掉彩蛋再演
+    else if (charId === character && !characterTimer) startMessage()
+    // 正在换成她（冒烟中）：setCharacter 换好后演
+  } else if (r.on === 'pet') {
+    messageOnPet[r.id] = from
+    toShell({ companionCall: { id: r.id, fn: 'showMessage', args: [msg.pose, msg.line, msg.holdMs] } })
+    if (visits[character]) visits[character] = MessageEvent.renewVisit(visits[character], { message: msg, nowMs })
+  } else {
+    arrivals[character] = { ...msg, client: from.client, at: nowMs }
+    if (r.on === 'pending') {
+      if (visits[character]) visits[character] = MessageEvent.renewVisit(visits[character], { message: msg, nowMs, lead: MessageEvent.ARRIVE_LEAD_MS })
+    } else {
+      visits[character] = MessageEvent.newVisit({ character, message: msg, nowMs })
+      summon(character)
+    }
+  }
+  return r.on
 }
 function startMessage() {
   const m = messageQueued
@@ -614,6 +646,39 @@ function startMessage() {
   return true
 }
 const messageHolding = () => Date.now() < messageUntil
+// 额外那只的页面：主桌宠页面让她演一条（companionCall showMessage）。外壳只转给额外那几只
+function showMessage(p, line, holdMs) {
+  if (typeof p !== 'string' || !p || !charId) return false
+  messageQueued = { pose: p, line: typeof line === 'string' ? line : '', holdMs: Number(holdMs) > 0 ? Number(holdMs) : MessageEvent.holdMs(line), character: charId, at: Date.now() }
+  if (egg) { setCharacter(charId, true); return true }
+  return characterTimer ? true : startMessage()   // 正在换角色：换好后 setCharacter 里演
+}
+// 临时叫出来的那只：几秒看一次该不该走（被理过 20 秒后走；没人理时你在用电脑累计满 3 分钟走，你不在电脑前不计），
+// 你从离开回来、她的气泡已经收了、还没被理过：那句话再说一遍（只一次）。规则在 MessageEvent.visitTick
+const VISIT_TICK = 5000
+function tickVisits() {
+  if (role !== 'main') return
+  const nowMs = Date.now()
+  for (const ch of Object.keys(visits)) {
+    const p = companionsState?.pets.find(x => x.via === 'gather' && x.character === ch)
+    if (!p) continue   // 还没登场
+    const r = MessageEvent.visitTick(visits[ch], { nowMs, idleSec: userIdleSec })
+    visits[ch] = r.visit
+    if (r.leave) { sendHome(p.id); continue }
+    if (r.repeat) { const m = r.visit.message; toShell({ companionCall: { id: p.id, fn: 'showMessage', args: [m.pose, m.line, m.holdMs] } }) }
+  }
+}
+setInterval(tickVisits, VISIT_TICK)
+// 你摸了 / 戳了她：主桌宠的 where = 'main'（handleClick），额外那只是她的窗口 id（外壳转来）。
+// 临时那只被理了开始 20 秒的倒计时；反馈记录记不记、记到哪见 MessageEvent.reactionTarget，要记就交给外壳写文件
+function noteTouch(character, kind, where) {
+  if (role !== 'main' || !character || (kind !== 'pat' && kind !== 'poke')) return
+  const pet = where === 'main' ? null : companionsState?.pets.find(x => x.id === where)
+  if (pet && pet.character === character && pet.via === 'gather' && visits[character]) visits[character] = MessageEvent.touchVisit(visits[character], Date.now())
+  const shown = where === 'main' ? messageOnMain : messageOnPet[where]
+  const t = MessageEvent.reactionTarget({ action: kind, reportTo: manifest.characters?.[character]?.reportTo, message: shown?.character === character ? shown : null })
+  if (t) toShell({ reaction: { client: t.client, character, action: kind, message_id: t.message_id } })
+}
 
 // ---- Codex 重置提醒（设置里默认关；数据来自第三方网站 codex-resets.com，判断见 codex-resets.js）----
 // 只对 GPT 生效：官方提前宣布了重置，额度下方多一行；右键「会重置吗？」（外壳调 askReset）她按预测分档回答；
@@ -1028,6 +1093,7 @@ function setCharacter(id, quiet) {
     dropTimers()   // 冒烟这 0.33 秒里，上一个角色的事件可能又排了新的
     endMulti()
     lastActive = Date.now()
+    if (messageOnMain && messageOnMain.character !== id) messageOnMain = null   // 主桌宠换成别人：之后摸的不是演消息的那只
     charId = id; pose = null; currentUrl = ''; shownAt = 0; messageUntil = 0
     const c = char()
     applyLook(c)
@@ -1040,7 +1106,7 @@ function setCharacter(id, quiet) {
     if (busy && s.pose === 'listening') thinkTimer = characterTimeout(() => show('thinking'), LISTEN_TO_THINKING)
     // 这个时段 / 节日还没打过招呼：演专属的登场动作；打过了就用平常那句（30 分钟冷却）
     // 集合来的那只（窗口 id <角色>@gather）：大家演同一个得意动作、说「（名字）到！」，不用各自的招呼（也不看冷却）
-    // 外部消息换来的：演那条消息，不打招呼
+    // 有排着的外部消息（主桌宠正换成她、额外那只登场）：演那条消息，不打招呼
     if (!(messageQueued?.character === id && startMessage())) {
       if (quiet) say('')
       else arrivalGreeting(id, c, busy)
@@ -1687,7 +1753,8 @@ const GATHERED_KEY = 'crosspet-gathered'
 // 改 gathered 一律走这里：顺手存下来（只有主桌宠页面存）
 function setGathered(list) {
   gathered = list
-  if (role === 'main') { try { localStorage.setItem(GATHERED_KEY, JSON.stringify(gathered)) } catch {} }
+  // 外部消息临时叫出来的（visits）不存：重启后不再叫回来
+  if (role === 'main') { try { localStorage.setItem(GATHERED_KEY, JSON.stringify(gathered.filter(ch => !visits[ch]))) } catch {} }
 }
 let sentCompanions = null        // 上次发出去的列表（JSON）；null = 还没发过，所以页面重载后第一次一定发完整列表
 let gatherPending = 0, sentGathering = false   // 集合 / 解散还没轮到的那几步；上次告诉外壳的 gathering
@@ -1744,6 +1811,11 @@ function companionLabel(p, pets, main) {
 function setRole(r, info) {
   role = r === 'companion' ? 'companion' : 'main'
   roleInfo = info || null
+  // 外部消息临时叫出来的这只：登场时演这条（setCharacter 里），不打招呼
+  const m = role === 'companion' && info?.message
+  if (m && typeof m.pose === 'string' && m.pose && info.character) {
+    messageQueued = { pose: m.pose, line: typeof m.line === 'string' ? m.line : '', holdMs: Number(m.holdMs) > 0 ? Number(m.holdMs) : MessageEvent.holdMs(m.line), character: info.character, at: Date.now() }
+  }
   $('caption').dataset.label = role === 'companion' && roleInfo?.label ? String(roleInfo.label) : ''
 }
 // 由外壳调（额外那只的页面，主桌宠页面发了 companionLeave）：说一句道别，冒一团烟不见，然后 toShell({ gone: true }) 让外壳关窗口
@@ -1799,6 +1871,8 @@ function applyClientState(character, client, s) {
 // 集合！每个角色各叫一只（不含主桌宠正演着的、彩蛋角色），一只接一只登场
 function gather() {
   if (role !== 'main') return false
+  for (const ch of Object.keys(visits)) delete visits[ch]   // 外部消息临时叫出来的：集合是你叫的，转成集合来的（不再按临时的规则走）
+  setGathered(gathered)
   gatherTimers.forEach(clearTimeout); gatherTimers = []; prepareWaits.clear(); gatherPending = 0
   const main = mainCharacter(), chars = manifest.characters || {}
   const all = Object.keys(chars).sort().filter(id => !chars[id].egg && id !== main)
@@ -1844,11 +1918,18 @@ function restoreGathered() {
   }, i * GATHER_STEP)))), COMPANIONS_WARMUP))
 }
 // 「叫她出来」：只叫一个角色来陪主桌宠（不用两个 AI 同时干活）；和集合来的一样算 gather，一起在场照样攒好感，
-// 「让她先回去」或「解散」送走。主桌宠正演着的、彩蛋角色、已经叫来的不叫
+// 「让她先回去」或「解散」送走。主桌宠正演着的、彩蛋角色、已经叫来的不叫。
+// 她正好是外部消息临时叫出来的：转成你自己叫的（不再按临时那只的规则走，存进名单，重启后也叫回来）
 function callCompanion(id) {
   if (role !== 'main') return false
+  if (visits[id]) { delete visits[id]; setGathered(gathered); return true }
   const c = (manifest.characters || {})[id]
   if (!c || c.egg || id === mainCharacter() || gathered.includes(id)) return false
+  summon(id)
+  return true
+}
+// 叫一只来（「叫她出来」和外部消息临时叫的共用）：先让外壳菜单有「解散」，备好了（macOS 直接）加进集合名单、发列表
+function summon(id) {
   gatherPending++
   updateCompanions()
   prepareThen([id], () => {
@@ -1857,7 +1938,6 @@ function callCompanion(id) {
     setGathered([...gathered, id])
     updateCompanions()
   })
-  return true
 }
 // 解散：集合来的轮流说 bye、一只只离开（后来的先走），主桌宠留下；收编的客户端还在干活的那只不走，转成干活那只（decide 里）
 function dismiss() {
@@ -1879,7 +1959,7 @@ function sendHome(k) {
   const p = companionsState.pets.find(x => x.id === k) || companionsState.pets.find(x => x.key === k)
   if (!p) return
   companionsState = Companions.sendHome(companionsState, p.key, Date.now())
-  if (p.via === 'gather') setGathered(gathered.filter(ch => ch !== p.character))
+  if (p.via === 'gather') { delete visits[p.character]; setGathered(gathered.filter(ch => ch !== p.character)) }
   updateCompanions()
 }
 // 额外那只被摸了头（外壳转来；主桌宠自己被摸也记）：记下时间。5 分钟内摸了两个不同的角色就 +2（记过的那几下清掉，不重复算）
@@ -1958,10 +2038,27 @@ function updateCompanions() {
     r.state.pets[i].id = p.id
   })
   companionsState = r.state
-  for (const key of r.leaving) toShell({ companionLeave: prevPets.find(x => x.key === key)?.id || key })
+  for (const key of r.leaving) {
+    const id = prevPets.find(x => x.key === key)?.id || key
+    delete messageOnPet[id]   // 演过消息的那只走了：之后同一个 id 再来的不是她
+    toShell({ companionLeave: id })
+  }
+  // 外部消息临时叫出来的：登场过、现在不在名单里了（解散、主桌宠换成了她）就不再是临时那只
+  for (const ch of Object.keys(visits)) {
+    if (gathered.includes(ch)) visits[ch].called = true
+    else if (visits[ch].called) delete visits[ch]
+  }
   // 集合点到已经站着的那只：她不是新开的窗口，没有登场招呼，叫她就地答到
   for (const key of r.answered || []) { const p = r.pets.find(x => x.key === key); if (p) toShell({ companionCall: { id: p.id, fn: 'answerRoll', args: [] } }) }
-  const list = r.pets.map(p => ({ id: p.id, key: p.key, character: p.character, client: p.client, quota: !!p.quota, label: companionLabel(p, r.pets, main) }))
+  // 新叫来、登场时要演外部消息的那只带上 message（外壳交给她的页面 setRole）；之后这只演过的消息记在 messageOnPet（反馈记录用）
+  const arriving = r.pets.filter(p => p.via === 'gather' && arrivals[p.character] && nowMs - arrivals[p.character].at < ARRIVAL_WAIT && !prevPets.some(x => x.id === p.id))
+  for (const p of arriving) messageOnPet[p.id] = { character: p.character, id: arrivals[p.character].id, client: arrivals[p.character].client }
+  const list = r.pets.map(p => {
+    const a = arriving.includes(p) && arrivals[p.character]
+    return { id: p.id, key: p.key, character: p.character, client: p.client, quota: !!p.quota, label: companionLabel(p, r.pets, main),
+             ...(a ? { message: { pose: a.pose, line: a.line, holdMs: a.holdMs } } : {}) }
+  })
+  for (const p of arriving) delete arrivals[p.character]
   const json = JSON.stringify(list), first = sentCompanions === null
   const gathering = gatheringNow()
   // expected：集合是一只接一只登场的，告诉外壳这一轮最后一共几只，第一只就按总数排格子（不然前几只排成一排、后几只换排法就叠了）
@@ -2466,8 +2563,8 @@ function handleClick(kind, x, y) {
   if (kind === 'pat') { if (role === 'main') notePat(mainCharacter()); else toShell({ patted: true }) }
   // 戳一下记进小本子：同摸头，额外那只交给外壳转给主桌宠（notePoke）
   if (kind === 'poke') { if (role === 'main') notePoke(mainCharacter()); else toShell({ poked: true }) }
-  // 摸头 / 戳的反馈记录：主桌宠的告诉外壳（额外那只靠上面的 patted / poked），记不记、记到哪由外壳定（App+State.swift 的 noteReaction）
-  if ((kind === 'pat' || kind === 'poke') && role === 'main') toShell({ touched: kind })
+  // 外部消息：临时那只被理了、摸头 / 戳的反馈记录（额外那只靠上面的 patted / poked，外壳转给主桌宠页面 noteTouch）
+  if (role === 'main') noteTouch(mainCharacter(), kind, 'main')
   if (kind === 'pat' && Math.random() < EGG_CLICK_CHANCE && playEgg(true)) return
   if (pose === 'sleeping') { show('yawn', true); say('唔…你回来啦'); return }
   if (kind === 'pat' && (sulking || angerNow() >= 20)) { coaxHer(); return }   // 生着气的时候摸她 = 哄她

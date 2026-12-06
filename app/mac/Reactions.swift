@@ -1,8 +1,8 @@
 import Foundation
 
 /// 摸头 / 戳的反馈记录（格式见 docs/架构.md「外部消息」的「反馈记录」）：往状态目录的 <客户端>-reactions.jsonl 追加一行，
-/// 别的程序自己来读。记不记、记到哪个客户端见 target。只追加，超过 200 行时截回最近 100 行。
-/// 不依赖 App，tests/reactions_mac.sh 单独编它来测
+/// 别的程序自己来读。记不记、记到哪个客户端、填哪个消息 id 由页面定（message-event.js 的 reactionTarget），这里只写文件。
+/// 只追加，超过 200 行时截回最近 100 行。不依赖 App，tests/reactions_mac.sh 单独编它来测
 enum Reactions {
     static let cap = 200, keep = 100
     static let actions: Set<String> = ["pat", "poke"]
@@ -11,30 +11,6 @@ enum Reactions {
     static func validClient(_ s: String?) -> String? {
         guard let s, !s.isEmpty, s.count <= 64, !s.contains("/"), !s.contains("\0"), s != ".", s != ".." else { return nil }
         return s
-    }
-
-    /// 这一下记不记、记到哪：返回 (客户端, 消息 id)，不记返回 nil。
-    /// - character：被摸 / 被戳的那只的角色；isMain：她是主桌宠（额外那只是 false）
-    /// - reportTo：她的 character.json 里写的 reportTo。写了：不管她是怎么出现的（消息换来的、手动换的、额外那只）都记到这个客户端
-    /// - guest / from：主桌宠是外部消息换来的哪个角色、换来她的那条消息（客户端、id），之后因为别的原因换过角色就是 nil
-    /// 没写 reportTo：只在她是消息换来的主桌宠时记，记到那条消息的客户端。消息 id 只在她是消息换来的主桌宠时填，别的时候是空串
-    static func target(action: String, character: String, isMain: Bool, reportTo: String?,
-                       guest: String?, from: (client: String, id: String)?) -> (client: String, messageId: String)? {
-        guard actions.contains(action), !character.isEmpty else { return nil }
-        let viaMessage = isMain && guest == character ? from : nil
-        if let client = validClient(reportTo) { return (client, viaMessage?.id ?? "") }
-        if let m = viaMessage, let client = validClient(m.client) { return (client, m.id) }
-        return nil
-    }
-
-    /// 消息的 id 记成字符串：字符串照抄，数字转成字符串（整数不带小数点），别的、没有就是空串
-    static func messageId(_ raw: Any?) -> String {
-        if let s = raw as? String { return s }
-        if let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() {
-            let d = n.doubleValue
-            return d == d.rounded() && abs(d) < 1e15 ? String(Int64(d)) : n.stringValue
-        }
-        return ""
     }
 
     static func fileURL(dir: URL, client: String) -> URL {

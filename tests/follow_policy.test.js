@@ -92,20 +92,3 @@ test('多桌宠：谁先来谁当主桌宠，主桌宠的角色有会话时跟�
   // 主桌宠的角色一个会话都没有（昨天留下的角色）：第一个来的 AI 当主桌宠
   assert.equal(foregroundTarget({ foregroundId: 'gpt', current: 'claude', mainPet: '', standing: [], mainClaimed: false }), 'gpt')
 })
-
-test('外部消息：保底时间里谁都不换走她，多桌宠开着也一样', () => {
-  const base = { eventId: 'gpt', foregroundId: null, followApps: true, followEvents: true, characters }
-  assert.equal(eventSkip({ ...base, messageHold: true }), 'message-hold')
-  assert.equal(eventSkip({ ...base, messageHold: true, multiPets: true }), 'message-hold')
-  assert.equal(eventTarget({ ...base, messageHold: false }), 'gpt')   // 保底过了：照原来的规则换回去
-})
-
-test('外部消息换来的主桌宠：前台那个 AI 自己干活也能换回去，别的后台 AI 仍让着前台', () => {
-  const base = { foregroundId: 'claude', followApps: true, followEvents: true, characters }
-  assert.equal(eventTarget({ ...base, eventId: 'claude', messageGuest: true }), 'claude')
-  assert.equal(eventSkip({ ...base, eventId: 'gpt', messageGuest: true }), 'front-ai')
-  // 不是消息换来的（比如自己在菜单里换的）：和以前一样，前台 AI 优先、不跟事件
-  assert.equal(eventSkip({ ...base, eventId: 'claude', messageGuest: false }), 'front-ai')
-  // 多桌宠打开：照原来的规则不跟事件换
-  assert.equal(eventSkip({ ...base, eventId: 'claude', messageGuest: true, multiPets: true }), 'multi-pets')
-})

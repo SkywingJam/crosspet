@@ -77,8 +77,9 @@ extension App {
     }
 
     /// 外部消息：别的程序写 <角色>@<客户端>-state.json，event 是 "Message"（格式见 docs/架构.md「外部消息」）。
-    /// 不看多桌宠、跟随事件这些开关和规则，直接把主桌宠换成她。收不收（同一个 id 只演一次）、说哪句、保底多久由页面定
-    /// （playMessage / message-event.js），这里只读文件、换角色、记下保底到什么时候（followEvent、followForeground 看它）
+    /// 主桌宠不换：页面（playMessage / message-event.js）定收不收（同一个 id 只演一次）、在谁身上演——主桌宠就是她、
+    /// 已经有一只额外的她就在那只身上演，不然临时叫出一只她（和「叫她出来」同一套，页面发 companions 列表）。
+    /// 这里只读文件、交给页面、记日志
     func pollMessages() {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: stateDir.path)) ?? []
         for name in names where name.hasSuffix("-state.json") && name.contains("@") {
@@ -100,33 +101,31 @@ extension App {
                 continue
             }
             if pauseRealEvents { notePet(character, state, "skipped", "paused"); continue }
-            web.evaluateJavaScript("playMessage(\(quote(character)), \(text))") { [weak self] result, _ in
+            // 返回在谁身上演（main / pet / call / pending），不收时返回原因
+            web.evaluateJavaScript("playMessage(\(quote(character)), \(text), \(quote(client)))") { [weak self] result, _ in
                 guard let self else { return }
-                guard let ms = (result as? NSNumber)?.doubleValue, ms > 0 else {
-                    self.notePet(character, state, "skipped", "message-" + (result as? String ?? "page")); return
-                }
-                guard self.characterIds.contains(character) else { return }
-                self.notePet(character, state, "played", "message")
-                // 要换角色时页面冒完烟才开始演（0.33 秒，立绘没加载好最多再等 1.5 秒）：多留 1 秒，别让保底比她露面先结束
-                let lead: TimeInterval = character != self.currentId ? 1 : 0
-                if character != self.currentId { self.switchTo(character, why: "message", via: client) }
-                self.messageGuest = character
-                self.messageFrom = (client, Reactions.messageId(state["id"]))
-                self.messageHoldUntil = Date().addingTimeInterval(ms / 1000 + lead)
-                self.followEventGeneration &+= 1   // 正在等答复的跟随事件作废，不然答复回来又把她换走
+                let r = result as? String ?? "page"
+                if ["main", "pet", "call", "pending"].contains(r) { self.notePet(character, state, "played", "message-" + r) }
+                else { self.notePet(character, state, "skipped", "message-" + r) }
             }
         }
     }
 
-    /// 你摸了 / 戳了她（主桌宠页面的 handleClick 发 touched，额外那只的页面发 patted / poked；点在卡片上、抓彩蛋不算）：
-    /// 她的 character.json 写了 reportTo 就记到那个客户端；没写的只在她是外部消息换来的主桌宠、之后没被别的原因换走时，
-    /// 记到那条消息的客户端。写进状态目录的 <客户端>-reactions.jsonl（Reactions.swift），别的程序自己来读
-    func noteReaction(_ action: String, character: String, isMain: Bool) {
-        guard let to = Reactions.target(action: action, character: character, isMain: isMain, reportTo: reportTargets[character],
-                                        guest: isMain && currentId == character ? messageGuest : nil, from: messageFrom) else { return }
-        if Reactions.append(dir: stateDir, client: to.client, character: character, action: action, messageId: to.messageId) == nil {
-            appLog("反馈记录写不进 \(to.client)-reactions.jsonl")
+    /// 页面说要记一行反馈（你摸了 / 戳了她，记不记、记到哪由页面定，见 message-event.js 的 reactionTarget）：
+    /// { client, character, action, message_id }，写进状态目录的 <客户端>-reactions.jsonl（Reactions.swift）
+    func noteReaction(_ d: [String: Any]) {
+        guard let client = d["client"] as? String, let character = d["character"] as? String, characterIds.contains(character),
+              let action = d["action"] as? String, Reactions.actions.contains(action) else { return }
+        if Reactions.append(dir: stateDir, client: client, character: character, action: action, messageId: d["message_id"] as? String ?? "") == nil {
+            appLog("反馈记录写不进 \(client)-reactions.jsonl")
         }
+    }
+
+    /// 你离开电脑多久了（秒，键盘鼠标都算）：交给页面，临时叫出来的那只按它计时（你不在时不计，见 message-event.js 的 visitTick）
+    func pushUserIdle() {
+        guard let any = CGEventType(rawValue: ~0) else { return }
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any)
+        js(String(format: "setUserIdle(%.0f)", idle))
     }
 
     /// 两端使用网页层同一份优先级；这里只采集前台程序及设置并执行结果。
@@ -142,7 +141,6 @@ extension App {
         let mine = currentAt.flatMap { lastPose[$0] }
         let input: [String: Any] = ["eventId": id, "foregroundId": foregroundId as Any? ?? NSNull(),
                                     "followApps": apps, "followEvents": events, "characters": characterIds, "multiPets": multiPetsOn,
-                                    "messageHold": messageHolding, "messageGuest": messageGuest != nil && messageGuest == currentAt,
                                     "currentPose": mine?.pose as Any? ?? NSNull(),
                                     "currentAge": mine.map { Date().timeIntervalSince($0.at) } as Any? ?? NSNull()]
         guard let data = try? JSONSerialization.data(withJSONObject: input), let json = String(data: data, encoding: .utf8) else { return }

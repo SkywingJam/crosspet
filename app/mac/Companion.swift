@@ -14,6 +14,7 @@ final class Companion: NSObject, WKNavigationDelegate {
     private(set) var client: String?   // 集合来、还没收编客户端时是 nil
     private(set) var quota: Bool       // 同一个角色只有一只显示额度
     private(set) var label: String     // 「桌面」「终端」小字（同一个角色站了两只时）
+    let message: [String: Any]?        // 外部消息临时叫出来的这只：登场时演的那条 { pose, line, holdMs }（列表第一次带来时记下）
     let panel: NSPanel
     let web: WKWebView
     private(set) var ready = false
@@ -54,6 +55,7 @@ final class Companion: NSObject, WKNavigationDelegate {
         client = pet["client"] as? String
         quota = pet["quota"] as? Bool ?? false
         label = pet["label"] as? String ?? ""
+        message = pet["message"] as? [String: Any]
         pageSize = app.pageSize; pageFoot = app.pageFoot; shownFootPt = app.shownFootPt
         let size = app.panel.frame.size   // 和主桌宠一样大（共用人物大小、文字大小）
         panel = PetPanel(contentRect: NSRect(origin: app.companionOrigin(key: key, size: size), size: size),
@@ -114,7 +116,8 @@ final class Companion: NSObject, WKNavigationDelegate {
     }
 
     var roleInfoJSON: String {
-        let info: [String: Any] = ["id": id, "key": key, "character": character, "client": client as Any? ?? NSNull(), "label": label]
+        var info: [String: Any] = ["id": id, "key": key, "character": character, "client": client as Any? ?? NSNull(), "label": label]
+        if let message { info["message"] = message }   // 外部消息临时叫出来的：登场时演这条（页面 setRole）
         return (try? JSONSerialization.data(withJSONObject: info)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
     }
 
@@ -150,9 +153,9 @@ final class Companion: NSObject, WKNavigationDelegate {
     /// 她的页面发来的消息：摸头记给主桌宠页面（友谊记账只在那里做）；道别演完了关窗口
     func handleMessage(_ body: Any) {
         guard let d = body as? [String: Any] else { return }
-        if d["patted"] as? Bool == true { app.js("notePat(\(app.quote(character)))"); app.noteReaction("pat", character: character, isMain: false) }
-        // 戳一下、惹她生气：记进小本子（同摸头，只在主桌宠页面记）
-        if d["poked"] as? Bool == true { app.js("notePoke(\(app.quote(character)))"); app.noteReaction("poke", character: character, isMain: false) }
+        if d["patted"] as? Bool == true { app.js("notePat(\(app.quote(character)))"); app.js("noteTouch(\(app.quote(character)), 'pat', \(app.quote(id)))") }
+        // 戳一下、惹她生气：记进小本子（同摸头，只在主桌宠页面记）；noteTouch：临时叫出来的那只被理了、反馈记录（主桌宠页面定）
+        if d["poked"] as? Bool == true { app.js("notePoke(\(app.quote(character)))"); app.js("noteTouch(\(app.quote(character)), 'poke', \(app.quote(id)))") }
         if d["angered"] as? Bool == true { app.js("noteAngry(\(app.quote(character)))") }
         if d["slept"] as? Bool == true { app.js("friendEvent(\(app.quote(character)), 'sleep')") }   // 她睡着了：旁边的朋友小声说一句
         if d["gone"] as? Bool == true { close() }

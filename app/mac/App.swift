@@ -78,13 +78,6 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     // 显示层级 用的
     var lastPose: [String: (pose: String, at: Date)] = [:]   // 各角色最近一次状态（判断 AI 在不在干活）
 
-    // 外部消息 用的（App+State.swift 的 pollMessages）
-    var messageHoldUntil: Date?   // 保底到什么时候：这之前别的 AI 换不走她
-    var messageGuest: String?     // 主桌宠是外部消息换来的哪个角色；之后因为别的换过角色就清掉
-    var messageFrom: (client: String, id: String)?   // 换来她的那条消息：客户端（文件名里的）和 id，反馈记录用（Reactions.swift）
-    var reportTargets: [String: String] = [:]       // 角色 → character.json 的 reportTo：她被摸头 / 戳时记到哪个客户端（Reactions.swift）
-    var messageHolding: Bool { (messageHoldUntil ?? .distantPast) > Date() }
-
     // 贴边 用的
     var dock: String?            // "left" / "right"
     var dockOut = false          // 跑出来了
@@ -239,7 +232,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
             self?.companions.values.forEach { $0.updateClickThrough() }
         }
         // 多桌宠：每 5 秒告诉主桌宠页面哪些有窗口的 AI 程序在跑（开关打开或正集合时才做）
-        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.pushRunning() }
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.pushRunning(); self?.pushUserIdle() }
         quotaTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.refreshCodexQuota(.tick); self?.refreshAntigravityQuota() }
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.watchClaudeConfig() }
         // 不自动检查更新（启动后、每 3 小时、醒来时那几次都去掉了）：这个 fork 有上游没有的改动，自动提示会把人引回上游的版本。

@@ -214,10 +214,11 @@ extension App {
         c.leave()
     }
 
-    /// 主桌宠页面让某只额外的桌宠做的事：额度庆祝（celebrate）、每对台词里她那句（chat）、集合时答到（answerRoll）、送礼那一幕（miniGift）；别的不认。
+    /// 主桌宠页面让某只额外的桌宠做的事：额度庆祝（celebrate）、每对台词里她那句（chat）、集合时答到（answerRoll）、送礼那一幕（miniGift）、
+    /// 外部消息在她身上演（showMessage）；别的不认。
     /// 名单要和页面（index.html 里 companionCall 那几处，送礼在 playGift）、Windows（CompanionCallRule.cs）对齐：页面新加一种，两边都要加
     func companionCall(_ call: [String: Any]) {
-        guard let id = call["id"] as? String, let fn = call["fn"] as? String, ["celebrate", "chat", "answerRoll", "miniGift"].contains(fn), let args = call["args"] as? [Any],
+        guard let id = call["id"] as? String, let fn = call["fn"] as? String, ["celebrate", "chat", "answerRoll", "miniGift", "showMessage"].contains(fn), let args = call["args"] as? [Any],
               let c = companions[id], let data = try? JSONSerialization.data(withJSONObject: args),
               let json = String(data: data, encoding: .utf8) else { return }
         c.js("\(fn).apply(null, \(json))")
@@ -339,7 +340,8 @@ extension App {
 
     /// 开始转发（打开开关、开关关着时开始集合）：@ 状态重新读一遍，前台 / 在跑的程序马上交一次
     func startForwarding() {
-        for k in stamps.keys where k.contains("@") { stamps[k] = nil }
+        // 外部消息的（message:…）不清：清了会把刚演过的消息再读一遍（叫出临时那只时就会开始转发）
+        for k in stamps.keys where k.contains("@") && !k.hasPrefix("message:") { stamps[k] = nil }
         pushForeground()
         pushRunning(force: true)
     }
@@ -469,7 +471,6 @@ extension App {
 
     /// 「跟随前台」要换角色：开关开着时先问页面（固定了主桌宠、主桌宠的角色有会话、要换成的已经有一只站着：不换）；still：答复回来时情况还对不对
     func followForeground(_ id: String, why: String, via: String, still: @escaping () -> Bool = { true }) {
-        guard !messageHolding else { return }   // 外部消息的保底时间里不换走她
         guard multiPetsOn else { switchTo(id, why: why, via: via); return }
         let standing = Array(Set(companions.values.map { $0.character })).sorted()
         let input: [String: Any] = ["foregroundId": id, "current": currentId as Any? ?? NSNull(), "mainPet": mainPet, "standing": standing]
