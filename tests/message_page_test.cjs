@@ -89,6 +89,32 @@ const cases = [
     const s = e.state()
     assert(s.pose !== 'shy' && s.bubble !== '想你了', 'stale message played late: ' + JSON.stringify(s))
   }],
+  // 反馈记录：页面只告诉外壳「被摸头 / 戳了」（主桌宠 touched，额外那只 patted / poked），记不记、记到哪由外壳定（Reactions.swift，tests/reactions_mac.sh 测）
+  ['pat_and_poke_on_the_main_pet_are_told_to_the_shell', async e => {
+    deliver(e, 'aria', msg())
+    await e.advance(500)
+    const before = e.msgs().length
+    e.run(`handleClick('pat', null, null)`)
+    e.run(`handleClick('poke')`)
+    e.run(`handleClick('drag')`)
+    const touched = e.msgs().slice(before).filter(m => m.touched).map(m => m.touched)
+    assert(JSON.stringify(touched) === '["pat","poke"]', 'touched: ' + JSON.stringify(touched))
+  }],
+  ['clicks_on_the_news_card_or_an_egg_are_not_touches', async e => {
+    e.run(`egg = { host: 'gpt' }; catchEgg = () => {}`)
+    const before = e.msgs().length
+    e.run(`handleClick('pat')`)
+    e.run(`egg = null`)
+    assert(!e.msgs().slice(before).some(m => m.touched), 'egg catch sent touched')
+  }],
+  ['companion_pages_tell_pats_and_pokes_as_patted_poked', async e => {
+    e.run(`role = 'companion'`)
+    const before = e.msgs().length
+    e.run(`handleClick('pat')`)
+    e.run(`handleClick('poke')`)
+    const sent = e.msgs().slice(before)
+    assert(!sent.some(m => m.touched) && sent.some(m => m.patted) && sent.some(m => m.poked), 'companion: ' + JSON.stringify(sent))
+  }],
   ['companion_pages_do_not_play_messages', async e => {
     e.run(`role = 'companion'`)
     assert(e.run(`playMessage('aria', ${msg({ id: 'm5' })})`) === 'companion', 'companion accepted')

@@ -89,7 +89,37 @@
     return out
   }
 
-  const api = { pairKey, award, hearts, partial, level, rows, merge, localDay, LEVEL_HEARTS, TOGETHER_MS, COFINISH_MS, PATS_MS }
+  // ---- 起始心数（character.json 的 bond，自定义角色用）----
+  // "bond": { "<另一个角色 id>": 10 }：这一对的最低心数（0–10）。两边写的不一样取大的；对方没装、写坏的不算。
+  // characters：页面的角色清单（manifest.characters）。返回 { 键: 心数 }
+  function bonds(characters) {
+    const out = {}
+    const real = id => characters && Object.prototype.hasOwnProperty.call(characters, id) && characters[id] && !characters[id].egg
+    for (const self of Object.keys(characters || {})) {
+      const b = real(self) && characters[self].bond
+      if (!b || typeof b !== 'object' || Array.isArray(b)) continue
+      for (const other of Object.keys(b)) {
+        const key = pairKey(self, other), n = Math.floor(Math.min(THRESHOLDS.length, Number(b[other])))
+        if (!key || !real(other) || !(n > 0)) continue
+        out[key] = Math.max(out[key] || 0, n)
+      }
+    }
+    return out
+  }
+  // 展示、挑台词用的那份记录：心数不到起始心数的，分数按刚好够那么多颗心算（不改记账本身：写回存储的一律用原来的 store）。
+  // 别的字段（shown、giftShown……）照抄；没变就原样返回
+  function withBonds(store, bondMap) {
+    let out = store
+    for (const key of Object.keys(bondMap || {})) {
+      const floor = THRESHOLDS[Math.min(THRESHOLDS.length, bondMap[key]) - 1]
+      const rec = store[key]
+      if (!floor || (rec && Number.isFinite(rec.points) && rec.points >= floor)) continue
+      out = { ...out, [key]: { day: '', today: 0, lastCowork: 0, ...(rec || {}), points: floor } }
+    }
+    return out
+  }
+
+  const api = { pairKey, award, hearts, partial, level, rows, merge, localDay, bonds, withBonds, THRESHOLDS, LEVEL_HEARTS, TOGETHER_MS, COFINISH_MS, PATS_MS }
   root.Friendship = api
   if (typeof module !== 'undefined') module.exports = api
 })(typeof window !== 'undefined' ? window : globalThis)

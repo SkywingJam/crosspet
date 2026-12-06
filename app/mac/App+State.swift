@@ -111,9 +111,21 @@ extension App {
                 let lead: TimeInterval = character != self.currentId ? 1 : 0
                 if character != self.currentId { self.switchTo(character, why: "message", via: client) }
                 self.messageGuest = character
+                self.messageFrom = (client, Reactions.messageId(state["id"]))
                 self.messageHoldUntil = Date().addingTimeInterval(ms / 1000 + lead)
                 self.followEventGeneration &+= 1   // 正在等答复的跟随事件作废，不然答复回来又把她换走
             }
+        }
+    }
+
+    /// 你摸了 / 戳了她（主桌宠页面的 handleClick 发 touched，额外那只的页面发 patted / poked；点在卡片上、抓彩蛋不算）：
+    /// 她的 character.json 写了 reportTo 就记到那个客户端；没写的只在她是外部消息换来的主桌宠、之后没被别的原因换走时，
+    /// 记到那条消息的客户端。写进状态目录的 <客户端>-reactions.jsonl（Reactions.swift），别的程序自己来读
+    func noteReaction(_ action: String, character: String, isMain: Bool) {
+        guard let to = Reactions.target(action: action, character: character, isMain: isMain, reportTo: reportTargets[character],
+                                        guest: isMain && currentId == character ? messageGuest : nil, from: messageFrom) else { return }
+        if Reactions.append(dir: stateDir, client: to.client, character: character, action: action, messageId: to.messageId) == nil {
+            appLog("反馈记录写不进 \(to.client)-reactions.jsonl")
         }
     }
 

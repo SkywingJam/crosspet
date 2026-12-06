@@ -81,6 +81,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     // 外部消息 用的（App+State.swift 的 pollMessages）
     var messageHoldUntil: Date?   // 保底到什么时候：这之前别的 AI 换不走她
     var messageGuest: String?     // 主桌宠是外部消息换来的哪个角色；之后因为别的换过角色就清掉
+    var messageFrom: (client: String, id: String)?   // 换来她的那条消息：客户端（文件名里的）和 id，反馈记录用（Reactions.swift）
+    var reportTargets: [String: String] = [:]       // 角色 → character.json 的 reportTo：她被摸头 / 戳时记到哪个客户端（Reactions.swift）
     var messageHolding: Bool { (messageHoldUntil ?? .distantPast) > Date() }
 
     // 贴边 用的

@@ -948,7 +948,7 @@ let storedFriendshipSent = false
 function sendStoredFriendship() {
   if (role !== 'main' || storedFriendshipSent) return
   storedFriendshipSent = true
-  const store = friendStoreRead()
+  const store = friendStoreView()
   if (!Object.keys(store).length) return
   const names = Object.fromEntries(Object.entries(manifest.characters || {}).map(([id, c]) => [id, c.name]))
   toShell({ friendship: Friendship.rows(store, names) })
@@ -2001,6 +2001,18 @@ function pairsOf(list) {
 function friendStoreRead() {
   try { const v = JSON.parse(localStorage.getItem(FRIEND_KEY)); return v && typeof v === 'object' && !Array.isArray(v) ? v : {} } catch { return {} }
 }
+// 角色自己写的每对台词和起始心数（character.json 的 pairs / bond，见 pair-chat.js 的 customLines、friendship.js 的 bonds）：
+// 角色清单换了（init）才重算
+let customPairsOf = null, customPairsCache = null
+function customPairs() {
+  if (customPairsOf !== manifest) {
+    customPairsOf = manifest
+    customPairsCache = { lines: PairChat.customLines(manifest.characters), bonds: Friendship.bonds(manifest.characters) }
+  }
+  return customPairsCache
+}
+// 展示、挑台词用的友谊记录：心数不到起始心数（bond）的按起始心数算。只读；写回存储一律用 friendStoreRead 的原样，记账不变
+function friendStoreView(store = friendStoreRead()) { return Friendship.withBonds(store, customPairs().bonds) }
 // 每次写都顺手交给外壳存一份 friendship.json（数据目录里，和设置、角色放一起），网页的存储丢了靠它找回（见 restoreFriendship）
 function friendStoreWrite(store) {
   try { localStorage.setItem(FRIEND_KEY, JSON.stringify(store)) } catch {}
@@ -2023,7 +2035,7 @@ function friendAward(pairs, kind) {
 }
 function sendFriendship(store = friendStoreRead()) {
   const names = Object.fromEntries(Object.entries(manifest.characters || {}).map(([id, c]) => [id, c.name]))
-  const rows = Friendship.rows(store, names), json = JSON.stringify(rows)
+  const rows = Friendship.rows(friendStoreView(store), names), json = JSON.stringify(rows)
   if (json !== sentFriendship) { sentFriendship = json; toShell({ friendship: rows }) }
 }
 function resetFriendship() {
@@ -2185,7 +2197,7 @@ setInterval(() => {
 function notebookFor(ch) {
   const chars = manifest.characters || {}
   const names = Object.fromEntries(Object.entries(chars).map(([id, c]) => [id, c.name]))
-  const v = Notebook.view(noteStore(), ch, { names, friendship: friendStoreRead(), nowMs: Date.now() })
+  const v = Notebook.view(noteStore(), ch, { names, friendship: friendStoreView(), nowMs: Date.now() })
   // 好朋友的头像：她的待机图（面板先试同一个文件夹里的探头头像 avatar.webp，没有再用它）
   const friend = v.friend && { ...v.friend, image: chars[v.friend.id]?.poses?.idle?.[0] || null }
   // 批注每次打开随机挑一句（按数字的档），落款按深夜 / 忙 / 好久不见 / 纪念日换（notebook-lines.js）；character.json 写了的照旧优先
@@ -2197,7 +2209,7 @@ function notebookFor(ch) {
 function notebookPage2(ch, v, names, nowMs) {
   const chars = manifest.characters || {}, store = noteStore(), day = Notebook.localDay(nowMs)
   const installed = Object.keys(chars).filter(id => !chars[id].egg)
-  const list = Notebook.friendsOf(store, ch, { friendship: friendStoreRead(), installed })
+  const list = Notebook.friendsOf(store, ch, { friendship: friendStoreView(), installed })
   const idle = id => chars[id]?.poses?.idle?.[0] || null
   const friends = list.map(f => ({
     id: f.id, name: names[f.id] || f.id, image: idle(f.id), levelName: Notebook.LEVEL_NAMES[f.level], hearts: f.hearts,
@@ -2207,7 +2219,7 @@ function notebookPage2(ch, v, names, nowMs) {
   const c = NotebookFriends.cameo({ owner: ch, friends: list, day, wear: id => chars[id]?.skin || '' })
   const chats = Notebook.chatsOf(store, ch).map(x => ({ t: x.t, lines: x.lines.map(([who, text]) => ({ who, name: names[who] || who, text })) }))
   // 有事的日子（notebook-diary.js 记的）：今天的放今天这页，之前的一天一页往回翻；写的人已经不在了的跳过
-  const fs = friendStoreRead(), skinOf = id => chars[id]?.skin || ''
+  const fs = friendStoreView(), skinOf = id => chars[id]?.skin || ''
   const items = list => list.filter(ev => installed.includes(ev.friend)).map(ev => {
     const pts = fs[Notebook.pairKey(ch, ev.friend)]?.points || 0, level = Friendship.level(pts)
     return { id: ev.friend, name: names[ev.friend] || ev.friend, image: idle(ev.friend), levelName: Notebook.LEVEL_NAMES[level],
@@ -2230,13 +2242,17 @@ const LEVEL_UP_GAP = 30_000
 const pairChatRecent = []
 function tryPairChat() {
   if (role !== 'main' || !friendshipOn() || pageHidden || egg || Date.now() < speakingUntil) return
-  const store = friendStoreRead(), nowMs = Date.now()
+  // store 是记账原样（写回用），view 是按起始心数补过的（挑台词、看关系用）
+  const store = friendStoreRead(), view = friendStoreView(store), nowMs = Date.now()
+  const bondLevel = key => Friendship.LEVEL_HEARTS.filter(n => (customPairs().bonds[key] || 0) >= n).length   // 起始心数对应的关系
   const busy = Object.keys(friendWorking).filter(ch => friendWorking[ch])
   if (aiActivity()) busy.push(mainCharacter())
   const wear = ch => manifest.characters?.[ch]?.skin || ''
   // 先看有没有升了级还没演的（不等 12 分钟、不掷骰子；和上一段至少隔半分钟）。演过的最高关系记在这一对的 shown 里
   if (nowMs - pairChatAt >= LEVEL_UP_GAP) {
-    const up = PairChat.levelUp({ present: presentCharacters(), busy, wear, levelOf: key => Friendship.level(store[key]?.points || 0), shownOf: key => store[key]?.shown || 0 })
+    // 起始心数里已经有的关系不演升级（当作演过了）；之后真的升上去再演
+    const up = PairChat.levelUp({ present: presentCharacters(), busy, wear, levelOf: key => Friendship.level(view[key]?.points || 0),
+                                  shownOf: key => Math.max(store[key]?.shown || 0, bondLevel(key)) })
     if (up) {
       pairChatAt = nowMs
       // 升到好朋友：送礼记号和 shown 一起写，对话说完半秒后两边演送礼；小帮手这会儿看不见就先不记，等补演
@@ -2257,10 +2273,10 @@ function tryPairChat() {
     }
   }
   // 三只以上闲着：先试群聊（按话题每人一句）；没中再挑一对，候选里多几段「看数字说话」（填小本子里的数）
-  const levelOf = key => Friendship.level(store[key]?.points || 0)
+  const levelOf = key => Friendship.level(view[key]?.points || 0)
   const got = PetTalk.groupPick({ present: presentCharacters(), busy, levelOf, nowMs, lastAt: pairChatAt, recent: pairChatRecent, wear })
-    || PairChat.pick({ present: presentCharacters(), busy, nowMs, lastAt: pairChatAt, recent: pairChatRecent,
-                       hearts10: key => Friendship.hearts(store[key]?.points || 0), wear, extra: (a, b) => PetTalk.dataExchanges(a, b, noteFacts(a, b, nowMs), wear) })
+    || PairChat.pick({ present: presentCharacters(), busy, nowMs, lastAt: pairChatAt, recent: pairChatRecent, custom: customPairs().lines,
+                       hearts10: key => Friendship.hearts(view[key]?.points || 0), wear, extra: (a, b) => PetTalk.dataExchanges(a, b, noteFacts(a, b, nowMs), wear) })
   if (!got) return
   pairChatAt = nowMs
   pairChatRecent.push(got.id)
@@ -2276,7 +2292,7 @@ function friendEvent(actor, kind, exclude = []) {
   if (role !== 'main' || !actor || !friendshipOn() || pageHidden || egg) return
   const nowMs = Date.now()
   if (nowMs < speakingUntil) return
-  const store = friendStoreRead()
+  const store = friendStoreView()
   // 忙着的不当说话的那只（主桌宠在干活也一样）；事主自己忙不要紧（她刚干完、刚出错，正是朋友接话的时候）
   const busy = Object.keys(friendWorking).filter(ch => friendWorking[ch])
   if (aiActivity()) busy.push(mainCharacter())
@@ -2450,6 +2466,8 @@ function handleClick(kind, x, y) {
   if (kind === 'pat') { if (role === 'main') notePat(mainCharacter()); else toShell({ patted: true }) }
   // 戳一下记进小本子：同摸头，额外那只交给外壳转给主桌宠（notePoke）
   if (kind === 'poke') { if (role === 'main') notePoke(mainCharacter()); else toShell({ poked: true }) }
+  // 摸头 / 戳的反馈记录：主桌宠的告诉外壳（额外那只靠上面的 patted / poked），记不记、记到哪由外壳定（App+State.swift 的 noteReaction）
+  if ((kind === 'pat' || kind === 'poke') && role === 'main') toShell({ touched: kind })
   if (kind === 'pat' && Math.random() < EGG_CLICK_CHANCE && playEgg(true)) return
   if (pose === 'sleeping') { show('yawn', true); say('唔…你回来啦'); return }
   if (kind === 'pat' && (sulking || angerNow() >= 20)) { coaxHer(); return }   // 生着气的时候摸她 = 哄她

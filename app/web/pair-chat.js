@@ -820,14 +820,60 @@
   // 两个角色 id → 键（和 friendship.js 的 pairKey 一样）
   const keyOf = (a, b) => a < b ? `${a}+${b}` : `${b}+${a}`
 
-  // 这一对、这一档能说的几段：{ id, lines }。wear(角色) → 她穿的皮肤 id（没穿是 ''）
-  function exchanges(a, b, tier, wear, rnd) {
+  // ---- 角色自己写的每对台词（character.json 的 pairs，自定义角色用；格式见 docs/自定义角色.md）----
+  // "pairs": { "<另一个角色 id>": [ [0–3 颗心的几段], [4–7 颗心], [8–10 颗心] ] }，每段是几句 ["self" | "other", "说的话", "立绘（可选）"]，
+  // self 是写这个文件的角色，other 是对方（也可以直接写两边的角色 id）。两边都写了同一对：两边的段合在一起用。
+  // characters：页面的角色清单（manifest.characters）。返回 { 键: [[{ id, lines }], [...], [...]] }，lines 和 LINES 一样是 [谁, 说什么, 立绘]；
+  // 写坏的句子所在的那一段整段不要，对方不在清单里（没装）、一段都没有的一对不返回
+  function customLines(characters) {
+    const out = {}
+    const real = id => characters && Object.prototype.hasOwnProperty.call(characters, id) && characters[id] && !characters[id].egg
+    for (const self of Object.keys(characters || {}).sort()) {
+      const pairs = real(self) && characters[self].pairs
+      if (!pairs || typeof pairs !== 'object' || Array.isArray(pairs)) continue
+      for (const other of Object.keys(pairs)) {
+        if (other === self || !real(other) || !Array.isArray(pairs[other])) continue
+        const who = w => w === 'self' || w === self ? self : w === 'other' || w === other ? other : null
+        const line = x => {
+          if (!Array.isArray(x) || typeof x[1] !== 'string' || !x[1].trim() || !who(x[0])) return null
+          // 第三项：立绘名；null 是不换；不写就按字面挑（poseOf）
+          if (x[2] === null) return [who(x[0]), x[1].trim(), null]
+          if (x[2] !== undefined && (typeof x[2] !== 'string' || !x[2])) return null
+          return x[2] ? [who(x[0]), x[1].trim(), x[2]] : [who(x[0]), x[1].trim()]
+        }
+        const key = keyOf(self, other)
+        const tiers = out[key] || [[], [], []]
+        pairs[other].slice(0, 3).forEach((segs, tier) => {
+          if (!Array.isArray(segs)) return
+          segs.forEach((seg, i) => {
+            const lines = Array.isArray(seg) ? seg.map(line) : []
+            if (lines.length && lines.every(Boolean)) tiers[tier].push({ id: `${self}:${key}/${tier}/${i}`, lines })
+          })
+        })
+        if (tiers.some(t => t.length)) out[key] = tiers
+      }
+    }
+    return out
+  }
+  // 这一对这一档自己写的几段；fill：这一档一段都没有时，从最近的档借（先往下找再往上），自定义的一对只有这些可说时用
+  function customFor(custom, key, tier, fill) {
+    const tiers = custom && Object.prototype.hasOwnProperty.call(custom, key) ? custom[key] : null
+    if (!tiers) return []
+    if (tiers[tier].length || !fill) return tiers[tier]
+    for (const t of [tier - 1, tier - 2, tier + 1, tier + 2]) if (tiers[t]?.length) return tiers[t]
+    return []
+  }
+
+  // 这一对、这一档能说的几段：{ id, lines }。wear(角色) → 她穿的皮肤 id（没穿是 ''）；custom：customLines 的结果
+  function exchanges(a, b, tier, wear, rnd, custom) {
     const wa = wear(a) || a, wb = wear(b) || b
+    const mine = customFor(custom, keyOf(a, b), tier, !LINES[keyOf(a, b)])
     const combo = COMBOS[keyOf(wa, wb)]
-    if (combo) return combo[tier].map((lines, i) => ({ id: `${keyOf(wa, wb)}/${tier}/${i}`, lines }))
+    if (combo) return [...combo[tier].map((lines, i) => ({ id: `${keyOf(wa, wb)}/${tier}/${i}`, lines })), ...mine]
     const own = SKIN_PAIRS[wa]?.[b] ? [wa, b] : SKIN_PAIRS[wb]?.[a] ? [wb, a] : null
     const list = own ? SKIN_PAIRS[own[0]][own[1]][tier].map((lines, i) => ({ id: `${own[0]}+${own[1]}/${tier}/${i}`, lines }))
-      : LINES[keyOf(a, b)][tier].map((lines, i) => ({ id: `${keyOf(a, b)}/${tier}/${i}`, lines }))
+      : LINES[keyOf(a, b)] ? LINES[keyOf(a, b)][tier].map((lines, i) => ({ id: `${keyOf(a, b)}/${tier}/${i}`, lines })) : []
+    list.push(...mine)
     // 换装的：对方夸一句，她按衣服回（两边都换装就各算一段）
     for (const [ch, w, other, wo] of [[a, wa, b, wb], [b, wb, a, wa]]) {
       const replies = OUTFITS[w]
@@ -838,23 +884,26 @@
 
   // 挑一段：present 在场的角色，busy 正在干活的角色，hearts10(键) → 这一对的心数（0–10），wear(角色) → 穿的皮肤，
   // lastAt 上次说的时间，recent 最近说过的段 id 不重复，rnd 随机数（测试用）。返回 { key, tier, id, lines: [[谁, 说什么, 立绘或 null]] }
-  // extra(a, b, tier) → [{ id, lines }]：别处给的候选（pet-talk.js 的看数字说话），并进这一对这一档
-  function pick({ present, busy = [], hearts10, wear = () => '', nowMs, lastAt = 0, recent = [], rnd = Math.random, extra }) {
+  // extra(a, b, tier) → [{ id, lines }]：别处给的候选（pet-talk.js 的看数字说话），并进这一对这一档；只给内置的几对（自定义的一对只说自己写的）
+  // custom：角色自己写的每对台词（customLines 的结果），有了它这一对也能被挑中
+  function pick({ present, busy = [], hearts10, wear = () => '', nowMs, lastAt = 0, recent = [], rnd = Math.random, extra, custom }) {
     if (nowMs - lastAt < GAP_MS) return null
     const idle = [...new Set(present)].filter(ch => !busy.includes(ch))
     const pairs = []
-    for (let i = 0; i < idle.length; i++) for (let j = i + 1; j < idle.length; j++) if (LINES[keyOf(idle[i], idle[j])]) pairs.push([idle[i], idle[j]])
+    const has = key => LINES[key] || (custom && Object.prototype.hasOwnProperty.call(custom, key))
+    for (let i = 0; i < idle.length; i++) for (let j = i + 1; j < idle.length; j++) if (has(keyOf(idle[i], idle[j]))) pairs.push([idle[i], idle[j]])
     if (!pairs.length || rnd() >= CHANCE) return null
     const [a, b] = pairs[Math.floor(rnd() * pairs.length)]
     const key = keyOf(a, b), tier = tierOf(hearts10(key) || 0)
-    const all = [...exchanges(a, b, tier, wear, rnd), ...(extra ? extra(a, b, tier) : [])]
+    const all = [...exchanges(a, b, tier, wear, rnd, custom), ...(extra && LINES[key] ? extra(a, b, tier) : [])]
+    if (!all.length) return null
     const fresh = all.filter(x => !recent.includes(x.id))
     const pool = fresh.length ? fresh : all
     const got = pool[Math.floor(rnd() * pool.length)]
     return { key, tier, id: got.id, lines: withPoses(got.lines) }
   }
 
-  const api = { LINES, SKIN_PAIRS, COMBOS, OUTFITS, PRAISE, LEVEL_LINES, LEVEL_POSES, pick, levelUp, poseOf, withPoses, tierOf, keyOf, GAP_MS, CHANCE, REPLY_MS, bubbleMs, replyAfter, schedule }
+  const api = { LINES, SKIN_PAIRS, COMBOS, OUTFITS, PRAISE, LEVEL_LINES, LEVEL_POSES, pick, levelUp, customLines, poseOf, withPoses, tierOf, keyOf, GAP_MS, CHANCE, REPLY_MS, bubbleMs, replyAfter, schedule }
   root.PairChat = api
   if (typeof module !== 'undefined') module.exports = api
 })(typeof window !== 'undefined' ? window : globalThis)
