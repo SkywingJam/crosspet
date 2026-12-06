@@ -15,4 +15,5 @@ import ServiceManagement
 import WebKit
 
 let defaults = UserDefaults.standard
-let stateDir = URL(fileURLWithPath: "/tmp/crosspet", isDirectory: true)
+// CROSSPET_STATE_DIR：测试时换一个状态目录，和正在用的那份互不打扰（接入层照旧写 /tmp/crosspet）
+let stateDir = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CROSSPET_STATE_DIR"] ?? "/tmp/crosspet", isDirectory: true)

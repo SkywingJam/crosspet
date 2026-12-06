@@ -359,7 +359,9 @@ extension App {
             stamps[key + "-state"] = stamp
             if Date().timeIntervalSince(stamp) > 600 { continue }   // 和按角色的一样：只认 10 分钟内的
             guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8),
-                  (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else { continue }
+                  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
+            // 外部消息（pollMessages 演）不是哪个 AI 客户端的状态：不冒额外那只、不算主桌宠占着的客户端
+            if obj["event"] as? String == "Message" { continue }
             clientStateSeen.insert(character)
             clientStates[key] = (text, stamp)
             if pauseRealEvents { continue }
@@ -467,6 +469,7 @@ extension App {
 
     /// 「跟随前台」要换角色：开关开着时先问页面（固定了主桌宠、主桌宠的角色有会话、要换成的已经有一只站着：不换）；still：答复回来时情况还对不对
     func followForeground(_ id: String, why: String, via: String, still: @escaping () -> Bool = { true }) {
+        guard !messageHolding else { return }   // 外部消息的保底时间里不换走她
         guard multiPetsOn else { switchTo(id, why: why, via: via); return }
         let standing = Array(Set(companions.values.map { $0.character })).sorted()
         let input: [String: Any] = ["foregroundId": id, "current": currentId as Any? ?? NSNull(), "mainPet": mainPet, "standing": standing]

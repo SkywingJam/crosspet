@@ -68,6 +68,7 @@ function makeEnv(html) {
     function capture(){return {charId,pose,bubble:$('bubble').textContent,fx:$('fx').innerHTML,fxHidden:$('fx').classList.contains('hide'),charState:JSON.parse(JSON.stringify(charState)),history:[...history],effectHistory:[...effectHistory],generation:characterGeneration}}
     function hook(id,p,event,extra={}){applyCharState(id,{pose:p,event,ts:Date.now()/1000,...extra})}
     function playsByClient(){return false}function updateCompanions(){}function noteNotebookEvent(){}
+    let messageQueued=null,messageUntil=0;function startMessage(){return false}function messageHolding(){return false}   // 外部消息（message_page_test.cjs 测）
   `
   const funcs = ['setBlinkSrc','characterTimeout','clearCharacterTimers','setFx','restPose','show','arrivalGreeting','setCharacter','watchStuck','applyCharState','playCharState','aiActivity','setSessions','noteVerdict'].map(n => fn(html,n,n==='setBlinkSrc'||n==='characterTimeout'||n==='clearCharacterTimers')).join('\n')
   vm.runInContext(setup + '\n' + funcs, context)

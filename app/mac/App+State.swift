@@ -56,6 +56,7 @@ extension App {
         // 同角色的新事件也必须撤销更早的异步答复，否则旧请求可能把她切回另一个角色。
         if let id = latestActive.id { followEvent(id) }
         pollClientStates()   // 多桌宠：按客户端的状态（开关关着、没在集合时直接返回，不读 @ 文件）
+        pollMessages()       // 外部消息：不管多桌宠开关，一直看
         applyLayer()
         updateDock()
         companions.values.forEach { $0.updateDock() }
@@ -75,6 +76,47 @@ extension App {
         }
     }
 
+    /// 外部消息：别的程序写 <角色>@<客户端>-state.json，event 是 "Message"（格式见 docs/架构.md「外部消息」）。
+    /// 不看多桌宠、跟随事件这些开关和规则，直接把主桌宠换成她。收不收（同一个 id 只演一次）、说哪句、保底多久由页面定
+    /// （playMessage / message-event.js），这里只读文件、换角色、记下保底到什么时候（followEvent、followForeground 看它）
+    func pollMessages() {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: stateDir.path)) ?? []
+        for name in names where name.hasSuffix("-state.json") && name.contains("@") {
+            let key = String(name.dropLast("-state.json".count))
+            guard let at = key.firstIndex(of: "@") else { continue }
+            let character = String(key[..<at]), client = String(key[key.index(after: at)...])
+            let url = stateDir.appendingPathComponent(name)
+            // 和 pollClientStates 各记各的修改时间：那边只在多桌宠转发时读，这边一直读
+            guard let stamp = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
+                  stamp != stamps["message:" + key] else { continue }
+            stamps["message:" + key] = stamp
+            if Date().timeIntervalSince(stamp) > 600 { continue }   // 和别的状态一样只认 10 分钟内的
+            guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8),
+                  let state = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  state["event"] as? String == "Message" else { continue }
+            guard characterIds.contains(character) else {
+                appLog("外部消息：没有角色 \(character)（\(client)），不演")
+                notePet(character, state, "skipped", "no-character")
+                continue
+            }
+            if pauseRealEvents { notePet(character, state, "skipped", "paused"); continue }
+            web.evaluateJavaScript("playMessage(\(quote(character)), \(text))") { [weak self] result, _ in
+                guard let self else { return }
+                guard let ms = (result as? NSNumber)?.doubleValue, ms > 0 else {
+                    self.notePet(character, state, "skipped", "message-" + (result as? String ?? "page")); return
+                }
+                guard self.characterIds.contains(character) else { return }
+                self.notePet(character, state, "played", "message")
+                // 要换角色时页面冒完烟才开始演（0.33 秒，立绘没加载好最多再等 1.5 秒）：多留 1 秒，别让保底比她露面先结束
+                let lead: TimeInterval = character != self.currentId ? 1 : 0
+                if character != self.currentId { self.switchTo(character, why: "message", via: client) }
+                self.messageGuest = character
+                self.messageHoldUntil = Date().addingTimeInterval(ms / 1000 + lead)
+                self.followEventGeneration &+= 1   // 正在等答复的跟随事件作废，不然答复回来又把她换走
+            }
+        }
+    }
+
     /// 两端使用网页层同一份优先级；这里只采集前台程序及设置并执行结果。
     func followEvent(_ id: String) {
         followEventGeneration &+= 1
@@ -88,6 +130,7 @@ extension App {
         let mine = currentAt.flatMap { lastPose[$0] }
         let input: [String: Any] = ["eventId": id, "foregroundId": foregroundId as Any? ?? NSNull(),
                                     "followApps": apps, "followEvents": events, "characters": characterIds, "multiPets": multiPetsOn,
+                                    "messageHold": messageHolding, "messageGuest": messageGuest != nil && messageGuest == currentAt,
                                     "currentPose": mine?.pose as Any? ?? NSNull(),
                                     "currentAge": mine.map { Date().timeIntervalSince($0.at) } as Any? ?? NSNull()]
         guard let data = try? JSONSerialization.data(withJSONObject: input), let json = String(data: data, encoding: .utf8) else { return }

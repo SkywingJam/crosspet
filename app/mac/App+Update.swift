@@ -5,8 +5,8 @@ import WebKit
 
 extension App {
     // MARK: 更新
-    // 每 3 小时（和电脑醒来时）查一次 GitHub 上最新的 Release（只读公开的版本号，不发送任何数据）。
-    // 自己 fork 的话改这里的仓库名。
+    // 设置里点「检查」时查一次 GitHub 上最新的 Release（只读公开的版本号，不发送任何数据）；这个 fork 不再定时、醒来时自动查。
+    // 仓库名在 App.swift 的 repoSlug。
     // 完整版本号（测试版带后缀，如 1.2.5-beta.1）存在自定义字段里；CFBundleShortVersionString 按苹果要求只放数字部分
     var currentVersion: String {
         (Bundle.main.object(forInfoDictionaryKey: "CrossPetVersion") ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")) as? String ?? "0"

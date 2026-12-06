@@ -115,6 +115,7 @@ extension App {
         Ledger.append(switchesURL, ["from": currentId ?? "", "to": id, "skin": skins[id] ?? "", "why": why, "via": via])
         if id != currentId { appLog("换角色 \(currentId ?? "-") → \(id)（\(why)\(via.isEmpty ? "" : " " + via)）") }
         if id != currentId, notebookOwner == "main" { closeNotebook() }   // 换了角色：她的小本子收起
+        if why != "message" { messageGuest = nil; messageHoldUntil = nil }   // 别的原因换了角色：不再是外部消息换来的
         currentId = id
         defaults.set(id, forKey: "character")   // 重启后恢复（didFinish 里）；Windows 的 SwitchTo 也是这么记的
         if dock != nil, !dockOut { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.applyDock() } }   // 换了角色，切口位置跟着变

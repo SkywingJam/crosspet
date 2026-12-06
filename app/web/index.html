@@ -238,6 +238,7 @@ addEventListener('error', e => {
 <script src="stand-in.js"></script>
 <script src="mini-helper.js"></script>
 <script src="follow-policy.js"></script>
+<script src="message-event.js"></script>
 <script src="codex-resets.js"></script>
 <script src="break-reminders.js"></script>
 <script src="whats-new.js"></script>
@@ -580,6 +581,39 @@ setInterval(() => {
   breaks = r.state
   if (r.say) remindBreak(r.say)
 }, 60000)
+
+// ---- 外部消息（状态文件里 event 是 "Message"；收不收、说哪句、保底多久在 message-event.js，格式见 docs/架构.md）----
+// 外壳读到后先调 playMessage：收下就返回保底毫秒数，外壳再把主桌宠换成她（换角色的冒烟完了在 setCharacter 里演）；
+// 不收返回原因（外壳记日志）。保底时间里这个角色收到的 AI 状态只记下、不演（playCharState），时间到了回到常态，之后照常
+const MESSAGE_SEEN_KEY = 'crosspet-message-seen'
+const MESSAGE_WAIT = 3000   // 等换成她最多等这么久；过了还没换成（外壳没换、被别的换走）就不演了，免得以后换到她时突然冒出来
+let messageQueued = null, messageUntil = 0
+function playMessage(character, s) {
+  if (role !== 'main') return 'companion'
+  let seen = []
+  try { seen = JSON.parse(localStorage.getItem(MESSAGE_SEEN_KEY)) || [] } catch {}
+  const m = MessageEvent.accept({ character, s, characters: manifest.characters, seen, pick })
+  if (m.skip) { noteVerdict(character, s, 'message-' + m.skip); return m.skip }
+  try { localStorage.setItem(MESSAGE_SEEN_KEY, JSON.stringify(MessageEvent.remember(seen, m.id))) } catch {}
+  noteVerdict(character, s, 'message')
+  messageQueued = { ...m, character, at: Date.now() }
+  if (egg) setCharacter(character, true)   // 正演着彩蛋：收掉彩蛋再演（外壳看她已经是当前角色，不会再换）
+  else if (charId === character && !characterTimer) startMessage()
+  return m.holdMs
+}
+function startMessage() {
+  const m = messageQueued
+  messageQueued = null
+  if (!m || m.character !== charId || Date.now() - m.at > MESSAGE_WAIT) return false
+  clearTimeout(pending); clearTimeout(revertTimer); clearTimeout(thinkTimer)
+  lastActive = Date.now(); shownAt = Date.now()
+  messageUntil = Date.now() + m.holdMs
+  setPose(m.pose, true)
+  say(m.line)
+  revertTimer = characterTimeout(() => { messageUntil = 0; setPose(restPose()); say('') }, m.holdMs)
+  return true
+}
+const messageHolding = () => Date.now() < messageUntil
 
 // ---- Codex 重置提醒（设置里默认关；数据来自第三方网站 codex-resets.com，判断见 codex-resets.js）----
 // 只对 GPT 生效：官方提前宣布了重置，额度下方多一行；右键「会重置吗？」（外壳调 askReset）她按预测分档回答；
@@ -994,7 +1028,7 @@ function setCharacter(id, quiet) {
     dropTimers()   // 冒烟这 0.33 秒里，上一个角色的事件可能又排了新的
     endMulti()
     lastActive = Date.now()
-    charId = id; pose = null; currentUrl = ''; shownAt = 0
+    charId = id; pose = null; currentUrl = ''; shownAt = 0; messageUntil = 0
     const c = char()
     applyLook(c)
     setBlinkSrc(c.blink)
@@ -1006,8 +1040,11 @@ function setCharacter(id, quiet) {
     if (busy && s.pose === 'listening') thinkTimer = characterTimeout(() => show('thinking'), LISTEN_TO_THINKING)
     // 这个时段 / 节日还没打过招呼：演专属的登场动作；打过了就用平常那句（30 分钟冷却）
     // 集合来的那只（窗口 id <角色>@gather）：大家演同一个得意动作、说「（名字）到！」，不用各自的招呼（也不看冷却）
-    if (quiet) say('')
-    else arrivalGreeting(id, c, busy)
+    // 外部消息换来的：演那条消息，不打招呼
+    if (!(messageQueued?.character === id && startMessage())) {
+      if (quiet) say('')
+      else arrivalGreeting(id, c, busy)
+    }
     renderQuota()
     if (id === 'gpt') characterTimeout(announceReset, 2000)   // 不是 GPT 时攒下的重置提醒，切过来再说
     const pend = pendingCelebration[id]
@@ -1568,6 +1605,7 @@ function playCharState(id, s) {
   charState[id] = s
   if (egg) { noteVerdict(own, s, 'egg'); if (egg.host === own && s.pose && s.pose !== 'idle') endEgg(); return }
   if (id !== charId || !s.pose) { noteVerdict(own, s, s.pose ? 'not-current' : 'no-pose'); return }
+  if (messageHolding()) { noteVerdict(own, s, 'message-hold'); return }   // 外部消息的保底时间里只记下状态，时间到了 restPose 会接上
   lastActive = Date.now()
   if (multi) { noteVerdict(own, s, 'multi'); return }   // 正在演多会话：她的样子由各对话的状态决定（refreshMulti），这里不动
   if (Date.now() < shakingUntil && s.event !== 'Stop') { noteVerdict(own, s, 'shaking'); return }

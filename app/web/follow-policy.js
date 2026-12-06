@@ -10,14 +10,19 @@
   }
 
   // 不换的原因（日志用），可以换就返回 null
+  // messageHold：外部消息（event: "Message"，见 message-event.js）刚把主桌宠换成她，还在保底时间里
+  // messageGuest：主桌宠是外部消息换来的（之后没再因为别的换过）
   function eventSkip(input) {
-    const { eventId, foregroundId, followApps, followEvents, characters, multiPets } = input
+    const { eventId, foregroundId, followApps, followEvents, characters, multiPets, messageHold, messageGuest } = input
+    // 保底时间里谁都不换走她，不然一句话还没看清就被正在干活的 AI 换掉
+    if (messageHold) return 'message-hold'
     // 多桌宠打开时，「跟随事件」不再给主桌宠换角色：别的客户端干活就冒出它自己那只（多桌宠的本意，不然又变回「谁动就换成谁」）
     if (multiPets) return 'multi-pets'
     if (!followEvents || !characters.includes(eventId)) return 'off'
     // 同时开启时让前台 AI 优先，避免后台每条事件把前台刚选好的角色抢走。
     // 没有对应角色的宿主、终端和普通程序仍由工作事件选择角色。
-    if (followApps && characters.includes(foregroundId)) return 'front-ai'
+    // 主桌宠是外部消息换来的：前台那个 AI 自己的事件照样换回去（不然你一直待在那个 AI 里，它干活也换不回来）
+    if (followApps && characters.includes(foregroundId) && !(messageGuest && eventId === foregroundId)) return 'front-ai'
     if (currentBusy(input)) return 'current-busy'
     return null
   }

@@ -45,8 +45,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     }
 
 
-    // 更新 用的
-    let repoSlug = "lokicorvus/crosspet"
+    // 更新 用的（这个 fork 不自动查更新，只留设置里手动「检查」；指向 fork 自己的 Release，不会装回上游的版本）
+    let repoSlug = "SkywingJam/crosspet"
     var lastUpdateCheck = "还没查过"
     var updating = false
 
@@ -77,6 +77,11 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
 
     // 显示层级 用的
     var lastPose: [String: (pose: String, at: Date)] = [:]   // 各角色最近一次状态（判断 AI 在不在干活）
+
+    // 外部消息 用的（App+State.swift 的 pollMessages）
+    var messageHoldUntil: Date?   // 保底到什么时候：这之前别的 AI 换不走她
+    var messageGuest: String?     // 主桌宠是外部消息换来的哪个角色；之后因为别的换过角色就清掉
+    var messageHolding: Bool { (messageHoldUntil ?? .distantPast) > Date() }
 
     // 贴边 用的
     var dock: String?            // "left" / "right"
@@ -235,12 +240,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.pushRunning() }
         quotaTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.refreshCodexQuota(.tick); self?.refreshAntigravityQuota() }
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.watchClaudeConfig() }
-        // 检查更新：启动后 20 秒、之后每 3 小时，电脑从睡眠中醒来时也查一次（很多人的电脑一直不关机，只是合盖）
-        Timer.scheduledTimer(withTimeInterval: 3 * 3600, repeats: true) { [weak self] _ in self?.checkForUpdate(manual: false) }
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self?.checkForUpdate(manual: false) }   // 等网络连上
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.checkForUpdate(manual: false) }
+        // 不自动检查更新（启动后、每 3 小时、醒来时那几次都去掉了）：这个 fork 有上游没有的改动，自动提示会把人引回上游的版本。
+        // 设置里手动「检查」还在（repoSlug）
     }
 
     // MARK: 工具
