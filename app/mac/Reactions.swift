@@ -1,11 +1,11 @@
 import Foundation
 
-/// 摸头 / 戳的反馈记录（格式见 docs/架构.md「外部消息」的「反馈记录」）：往状态目录的 <客户端>-reactions.jsonl 追加一行，
+/// 摸头 / 戳 / 点开外部消息的反馈记录（格式见 docs/架构.md「外部消息」的「反馈记录」）：往状态目录的 <客户端>-reactions.jsonl 追加一行，
 /// 别的程序自己来读。记不记、记到哪个客户端、填哪个消息 id 由页面定（message-event.js 的 reactionTarget），这里只写文件。
 /// 只追加，超过 200 行时截回最近 100 行。不依赖 App，tests/reactions_mac.sh 单独编它来测
 enum Reactions {
     static let cap = 200, keep = 100
-    static let actions: Set<String> = ["pat", "poke"]
+    static let actions: Set<String> = ["pat", "poke", "read"]   // read：你点开了一条外部消息（message_id 是那条的 id）
 
     /// 客户端名能不能当文件名的开头：不空、不带路径分隔、不太长
     static func validClient(_ s: String?) -> String? {

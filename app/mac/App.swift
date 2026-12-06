@@ -26,6 +26,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     var displayNames: [String: String] = [:]  // id → 显示名（含用户改的名）
     var appToCharacter: [String: String] = [:]
     var stamps: [String: Date] = [:]
+    var messageRowsHanded: [String: Set<String>] = [:]   // 外部消息：每个 <角色>@<客户端>-messages.jsonl 上次交给页面的 id（MessageRows.fresh）
     var pendingSwitch: DispatchWorkItem?
     var latestRelease: (tag: String, url: URL)?
     var manifestJSON = "{}"                    // 最近一次发给桌宠的角色清单，开发者控制台也要用
@@ -232,7 +233,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
             self?.companions.values.forEach { $0.updateClickThrough() }
         }
         // 多桌宠：每 5 秒告诉主桌宠页面哪些有窗口的 AI 程序在跑（开关打开或正集合时才做）
-        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.pushRunning(); self?.pushUserIdle() }
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.pushRunning() }
         quotaTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.refreshCodexQuota(.tick); self?.refreshAntigravityQuota() }
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.watchClaudeConfig() }
         // 不自动检查更新（启动后、每 3 小时、醒来时那几次都去掉了）：这个 fork 有上游没有的改动，自动提示会把人引回上游的版本。

@@ -76,12 +76,36 @@ extension App {
         }
     }
 
-    /// 外部消息：别的程序写 <角色>@<客户端>-state.json，event 是 "Message"（格式见 docs/架构.md「外部消息」）。
-    /// 主桌宠不换：页面（playMessage / message-event.js）定收不收（同一个 id 只演一次）、在谁身上演——主桌宠就是她、
-    /// 已经有一只额外的她就在那只身上演，不然临时叫出一只她（和「叫她出来」同一套，页面发 companions 列表）。
-    /// 这里只读文件、交给页面、记日志
+    /// 外部消息（格式见 docs/架构.md「外部消息」）：别的程序往 <角色>@<客户端>-messages.jsonl 追加一行（发的一方只留最近 50 行），
+    /// 或写 <角色>@<客户端>-state.json（event 是 "Message"，通用、兼容）。两种来源都交给主桌宠页面 playMessage，进同一个没点开的队列。
+    /// 页面定收不收（同一个 id 只收一次）、挂在谁身上——主桌宠就是她、已经有一只额外的她就挂在那只身上，不然临时叫出一只她
+    /// （和「叫她出来」同一套，页面发 companions 列表）；你点她时页面才演。这里只读文件、交给页面、记日志
     func pollMessages() {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: stateDir.path)) ?? []
+        for name in names where name.hasSuffix("-messages.jsonl") && name.contains("@") {
+            let key = String(name.dropLast("-messages.jsonl".count))
+            guard let at = key.firstIndex(of: "@") else { continue }
+            let character = String(key[..<at]), client = String(key[key.index(after: at)...])
+            let url = stateDir.appendingPathComponent(name)
+            // 修改时间记在 message: 开头的键里：startForwarding 清 @ 状态的修改时间时不清这些（清了也只是多读一遍，页面靠 seen 去重）
+            guard let stamp = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
+                  stamp != stamps["message:" + key + ".jsonl"] else { continue }
+            // 开发者控制台暂停着真实事件：先不读，也不记修改时间，恢复后再交（不像状态那样丢掉：没点开的消息要留着）
+            if pauseRealEvents { continue }
+            stamps["message:" + key + ".jsonl"] = stamp
+            // 不看文件新旧：过了 24 小时的行由页面丢（message-event.js 的 accept）；重启后第一次读整份，收过的页面靠 seen 挡掉
+            guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            let r = MessageRows.fresh(MessageRows.parse(text), handed: messageRowsHanded[key] ?? [])
+            messageRowsHanded[key] = r.handed
+            guard !r.rows.isEmpty else { continue }
+            guard characterIds.contains(character) else {
+                appLog("外部消息：没有角色 \(character)（\(client)），不演")
+                notePet(character, r.rows.last?.object, "skipped", "no-character")
+                continue
+            }
+            // 收过的、过期的不记：文件里留着最近 50 行，重启后第一次读会把它们再交一遍
+            for row in r.rows { handMessage(character, client, row.text, row.object, quiet: ["seen", "expired"]) }
+        }
         for name in names where name.hasSuffix("-state.json") && name.contains("@") {
             let key = String(name.dropLast("-state.json".count))
             guard let at = key.firstIndex(of: "@") else { continue }
@@ -101,13 +125,17 @@ extension App {
                 continue
             }
             if pauseRealEvents { notePet(character, state, "skipped", "paused"); continue }
-            // 返回在谁身上演（main / pet / call / pending），不收时返回原因
-            web.evaluateJavaScript("playMessage(\(quote(character)), \(text), \(quote(client)))") { [weak self] result, _ in
-                guard let self else { return }
-                let r = result as? String ?? "page"
-                if ["main", "pet", "call", "pending"].contains(r) { self.notePet(character, state, "played", "message-" + r) }
-                else { self.notePet(character, state, "skipped", "message-" + r) }
-            }
+            handMessage(character, client, text, state)
+        }
+    }
+
+    /// 交给主桌宠页面 playMessage：返回挂在谁身上（main / pet / call / pending），不收时返回原因；quiet 里的原因不记日志
+    func handMessage(_ character: String, _ client: String, _ text: String, _ state: [String: Any], quiet: Set<String> = []) {
+        web.evaluateJavaScript("playMessage(\(quote(character)), \(text), \(quote(client)))") { [weak self] result, _ in
+            guard let self else { return }
+            let r = result as? String ?? "page"
+            if ["main", "pet", "call", "pending"].contains(r) { self.notePet(character, state, "played", "message-" + r) }
+            else if !quiet.contains(r) { self.notePet(character, state, "skipped", "message-" + r) }
         }
     }
 
@@ -119,13 +147,6 @@ extension App {
         if Reactions.append(dir: stateDir, client: client, character: character, action: action, messageId: d["message_id"] as? String ?? "") == nil {
             appLog("反馈记录写不进 \(client)-reactions.jsonl")
         }
-    }
-
-    /// 你离开电脑多久了（秒，键盘鼠标都算）：交给页面，临时叫出来的那只按它计时（你不在时不计，见 message-event.js 的 visitTick）
-    func pushUserIdle() {
-        guard let any = CGEventType(rawValue: ~0) else { return }
-        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any)
-        js(String(format: "setUserIdle(%.0f)", idle))
     }
 
     /// 两端使用网页层同一份优先级；这里只采集前台程序及设置并执行结果。
