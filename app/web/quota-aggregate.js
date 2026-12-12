@@ -36,9 +36,11 @@
   // ---- 额度条 bars → 格子 ----
   // 一项 { label, left（剩余比例 0–1）, reset?（Unix 秒）, group? }。同一个池的窗口挨着排；group 是池名（没有就当成同一个池）
   const pctOf = left => Math.round(Math.max(0, Math.min(1, +left || 0)) * 100)
+  // 今天（或已经过了）写时刻，明天写「明天」，再往后写日期；按本机日历算（和 agy-quota.js / codex-quota.js 一样）
   function resetText(sec) {
-    const d = new Date(sec * 1000), p2 = n => String(n).padStart(2, '0')
-    return d - Date.now() < 86400e3 ? p2(d.getHours()) + ':' + p2(d.getMinutes()) : (d.getMonth() + 1) + '/' + d.getDate()
+    const d = new Date(sec * 1000), p2 = n => String(n).padStart(2, '0'), now = new Date()
+    const gap = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5)
+    return gap <= 0 ? p2(d.getHours()) + ':' + p2(d.getMinutes()) : gap === 1 ? '明天' : (d.getMonth() + 1) + '/' + d.getDate()
   }
   // 拼成和 text 一样的一段原文，交给 compact 去缩写、标红
   const seg = (label, b) => (label ? label + ' ' : '') + '剩余 ' + pctOf(b.left) + '%' + (b.reset ? ' · ' + resetText(b.reset) + ' 重置' : '')

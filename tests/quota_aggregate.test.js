@@ -110,7 +110,7 @@ test('bars（Antigravity）：Gemini + Argon 一行，Claude/GPT 的 5h | 周另
   const [, main, cg] = list.map(text)
   assert.match(main[0], /^周 99% · \d+\/\d+$/)       // Gemini 池：5h 满了，用最紧的周窗口；池名不重复（名字那列就是 Gemini）
   assert.match(main[1], /^Arg 46% · \d+\/\d+$/)      // 独立池：Argon → Arg，只有一个窗口不写窗口名
-  assert.match(cg[0], /^5h 100% · \d\d:\d\d$/)       // Claude/GPT 池：每个窗口一格，短窗口在前
+  assert.match(cg[0], /^5h 100% · (\d\d:\d\d|明天)$/)   // Claude/GPT 池：每个窗口一格，短窗口在前（晚上跑时 5 小时后是明天）
   assert.match(cg[1], /^周 100% · \d+\/\d+$/)
 })
 
@@ -172,4 +172,13 @@ test('GPT、Claude 带 bars（没有 group）时，合并显示和只给 text �
   const withBars = rows({ gpt: v, claude }, 'gpt', ['gpt', 'claude'], nameOf)
   const textOnly = rows({ gpt: { text: v.text, low: v.low }, claude: { text: claude.text, low: claude.low } }, 'gpt', ['gpt', 'claude'], nameOf)
   assert.deepStrictEqual(withBars.map(text), textOnly.map(text))
+})
+
+test('合并显示的重置时间按日历：明天写「明天」（不到 24 小时也是），今天写时刻', () => {
+  const at = (days, h, m) => { const d = new Date(); return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate() + days, h, m).getTime() / 1000) }
+  const cell = reset => text(rows({ gemini: { text: 'x 剩余 1%', bars: [{ label: 'Gemini 5小时', left: 1, group: 'Gemini', reset: now() + H },
+    { label: 'Gemini 本周', left: 0.45, group: 'Gemini', reset }, bar('Claude/GPT 本周', 1, 'Claude/GPT', D)] } }, 'gemini', ['gemini'], nameOf)[0])[0]
+  assert.strictEqual(cell(at(1, 12, 19)), '周 45% · 明天')
+  assert.match(cell(at(2, 12, 19)), /^周 45% · \d+\/\d+$/)
+  assert.strictEqual(cell(at(0, 23, 59)), '周 45% · 23:59')
 })

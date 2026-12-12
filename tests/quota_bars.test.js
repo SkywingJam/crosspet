@@ -11,9 +11,11 @@ test('颜色三档：多于 30% 蓝、10%–30% 橙、10% 及以下红', () => {
   assert.deepStrictEqual([100, 31, 30, 11, 10, 0].map(B.level), ['ok', 'ok', 'mid', 'mid', 'low', 'low'])
 })
 
-test('重置时间短写：24 小时内、7 天内、更远', () => {
+test('重置时间短写：今天、明天、7 天内、更远（按日历，不按 24 小时）', () => {
   assert.equal(B.shortWhen(now + 5.6 * 3600, now), '15:36')
-  assert.equal(B.shortWhen(bj('2026-10-22T03:40'), now), '3:40')   // 不补零
+  assert.equal(B.shortWhen(bj('2026-10-21T03:40'), bj('2026-10-21T01:00')), '3:40')   // 不补零
+  assert.equal(B.shortWhen(bj('2026-10-22T03:40'), now), '明天')   // 不到 24 小时，但是明天
+  assert.equal(B.shortWhen(bj('2026-10-22T23:00'), now), '明天')   // 超过 24 小时，还是明天
   assert.equal(B.shortWhen(bj('2026-10-26T08:00'), now), '周一')
   assert.equal(B.shortWhen(bj('2026-11-02T08:00'), now), '11/2')
 })

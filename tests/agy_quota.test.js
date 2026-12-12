@@ -67,3 +67,13 @@ test('stale_past_reset_counts_full', () => {
   assert.equal(v.low, false)
 })
 test('live_has_no_note', () => assert.equal(view(sample(), 'week', now).note, undefined))
+
+test('reset_time_uses_calendar_day_not_24h', () => {
+  // 明天 12:19 重置：不到 24 小时也写「明天」，不写成像今天的「12:19」；后天写日期；今天写时刻
+  const at = (days, h, m) => { const d = new Date(now * 1000); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days, h, m).getTime() / 1000 }
+  const base = at(0, 15, 0)
+  const tight = reset => view(sample({ week: { left: 0.05, reset } }), 'week', base).text
+  assert.match(tight(at(1, 12, 19)), /本周 剩余 5% · 明天 重置/)
+  assert.match(tight(at(2, 9, 0)), new RegExp(`本周 剩余 5% · ${md(at(2, 9, 0))} 重置`))
+  assert.match(tight(at(0, 23, 30)), /本周 剩余 5% · 23:30 重置/)
+})

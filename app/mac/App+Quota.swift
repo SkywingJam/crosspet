@@ -203,6 +203,15 @@ extension App {
         return req
     }
 
+    /// 重置时间：今天（或已经过了）写时刻，明天写「明天」，再往后写日期；按本机日历算，不按 24 小时（和网页 agy-quota.js 一样）
+    static func resetWhen(_ d: Date, _ fmt: DateFormatter, now: Date = Date()) -> String {
+        let cal = Calendar.current
+        let gap = cal.dateComponents([.day], from: cal.startOfDay(for: now), to: cal.startOfDay(for: d)).day ?? 0
+        if gap == 1 { return "明天" }
+        fmt.dateFormat = gap <= 0 ? "HH:mm" : "M/d"
+        return fmt.string(from: d)
+    }
+
     /// 额度汇总或用户状态，哪种都认（汇总优先）
     static func antigravityParse(_ obj: Any) -> [String: Any]? { antigravitySummary(obj) ?? antigravityQuota(obj) }
 
@@ -220,8 +229,7 @@ extension App {
         func piece(_ c: Cell) -> String {
             var s = "\(c.label) 剩余 \(Int((c.left * 100).rounded()))%"
             if let d = c.reset {   // 每行都标重置时间（5h 窗口很快就重置，知道多久能用上比知道还剩多少更有用）
-                fmt.dateFormat = d.timeIntervalSinceNow < 86400 ? "HH:mm" : "M/d"
-                s += " · \(fmt.string(from: d)) 重置"
+                s += " · \(Self.resetWhen(d, fmt)) 重置"
             }
             return s
         }
@@ -304,8 +312,7 @@ extension App {
             var piece = "\(g.name) 剩余 \(Int((g.left * 100).rounded()))%"
             // 重置时间标在第一行（Gemini）上；别的那行快用完了也标
             if i == 0 || g.left <= 0.1, let d = g.reset {
-                fmt.dateFormat = d.timeIntervalSinceNow < 86400 ? "HH:mm" : "M/d"
-                piece += " · \(fmt.string(from: d)) 重置"
+                piece += " · \(Self.resetWhen(d, fmt)) 重置"
             }
             return piece
         }

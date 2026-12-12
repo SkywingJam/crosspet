@@ -16,9 +16,11 @@
     }
     return out
   }
+  // 重置时间：今天（或已经过了）写时刻，明天写「明天」，再往后写日期；按本机日历算，不按 24 小时（明天 12:19 不写成「12:19」）
+  const dayGap = (sec, nowSec) => { const a = new Date(sec * 1000), b = new Date(nowSec * 1000); return Math.round((new Date(a.getFullYear(), a.getMonth(), a.getDate()) - new Date(b.getFullYear(), b.getMonth(), b.getDate())) / 864e5) }
   function when(sec, nowSec) {
-    const d = new Date(sec * 1000)
-    return sec - nowSec < 86400 ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : `${d.getMonth() + 1}/${d.getDate()}`
+    const d = new Date(sec * 1000), gap = dayGap(sec, nowSec)
+    return gap <= 0 ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : gap === 1 ? '明天' : `${d.getMonth() + 1}/${d.getDate()}`
   }
   function view(p, nowSec) {
     if (!p || !p.rateLimits) return null

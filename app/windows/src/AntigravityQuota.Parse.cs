@@ -14,6 +14,13 @@ namespace CrossPet
         /// <summary>额度汇总或用户状态，哪种都认（汇总优先）</summary>
         public static Dictionary<string, object> Parse(object obj) => ParseSummary(obj) ?? ParseStatus(obj);
 
+        // 重置时间：今天（或已经过了）写时刻，明天写「明天」，再往后写日期；按本机日历算，不按 24 小时（和 macOS、网页一样）
+        static string ResetWhen(DateTime t)
+        {
+            var gap = (t.Date - DateTime.Today).Days;
+            return gap <= 0 ? t.ToString("HH:mm") : gap == 1 ? "明天" : $"{t.Month}/{t.Day}";
+        }
+
         /// <summary>额度汇总（RetrieveUserQuotaSummary）：Antigravity 自己分好组（「Gemini Models」「Claude and GPT models」），
         /// 每组一个或几个窗口（5h / 本周 / 今日……）。text 给关闭「合并显示」时用（每组一行）；
         /// bars 是结构化的额度条（和别家的 bars 同一个格式）：每个窗口一项 {label, left, reset?, group}，同一个池的窗口挨着排，短窗口在前；
@@ -29,7 +36,7 @@ namespace CrossPet
             {
                 var piece = $"{r.label} 剩余 {(int)Math.Round(r.left * 100)}%";
                 if (r.reset is DateTime t)   // 每行都标重置时间（和 macOS 版一致）
-                    piece += $" · {((t - DateTime.Now).TotalHours < 24 ? t.ToString("HH:mm") : $"{t.Month}/{t.Day}")} 重置";
+                    piece += $" · {ResetWhen(t)} 重置";
                 return piece;
             }
             foreach (var g in groups.OfType<Dictionary<string, object>>().Select((g, i) => (g, i)).OrderBy(x => Title(x.g).Contains("Gemini") ? 0 : 1).ThenBy(x => x.i).Select(x => x.g))
@@ -108,7 +115,7 @@ namespace CrossPet
                 var piece = $"{g.name} 剩余 {(int)Math.Round(g.left * 100)}%";
                 // 重置时间标在第一行（Gemini）上；别的那行快用完了也标
                 if ((i == 0 || g.left <= 0.1) && g.reset is DateTime t)
-                    piece += $" · {((t - DateTime.Now).TotalHours < 24 ? t.ToString("HH:mm") : $"{t.Month}/{t.Day}")} 重置";
+                    piece += $" · {ResetWhen(t)} 重置";
                 return piece;
             });
             return new Dictionary<string, object> { ["text"] = string.Join(" ｜ ", parts), ["low"] = groups.Min(g => g.left) <= 0.1 };

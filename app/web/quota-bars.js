@@ -8,12 +8,14 @@
   // 颜色三档（多于 30% 蓝、10%–30% 橙、10% 及以下红）：和合并显示共用 quota-aggregate.js 的那一份
   const level = QA.level
 
-  // 重置时间短写：24 小时内「3:40」（小时不补零），7 天内「周一」，再远「10/26」，按本机时区
+  // 重置时间短写：今天「3:40」（小时不补零），明天「明天」，7 天内「周一」，再远「10/26」，按本机日历
   const WEEK = '日一二三四五六'
   function shortWhen(sec, nowSec) {
-    const d = new Date(sec * 1000), ahead = sec - nowSec
-    if (ahead < 86400) return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`
-    if (ahead < 7 * 86400) return `周${WEEK[d.getDay()]}`
+    const d = new Date(sec * 1000), n = new Date(nowSec * 1000)
+    const gap = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(n.getFullYear(), n.getMonth(), n.getDate())) / 864e5)
+    if (gap <= 0) return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`
+    if (gap === 1) return '明天'
+    if (gap < 7) return `周${WEEK[d.getDay()]}`
     return `${d.getMonth() + 1}/${d.getDate()}`
   }
 
