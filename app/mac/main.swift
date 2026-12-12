@@ -54,6 +54,29 @@ if let i = CommandLine.arguments.firstIndex(of: "--agy-acp-probe") {
     print(App.antigravityACP(s).map { String($0) } ?? "null"); exit(0)
 }
 
+// 测试用：把一份 `agy usage --json` 的输出排成额度 JSON 打印就退出（tests/antigravity_quota_probe.sh）
+if let i = CommandLine.arguments.firstIndex(of: "--agy-usage-probe") {
+    guard i + 1 < CommandLine.arguments.count, let d = FileManager.default.contents(atPath: CommandLine.arguments[i + 1]),
+          let obj = try? JSONSerialization.jsonObject(with: d), let q = App.antigravityUsage(obj),
+          let j = try? JSONSerialization.data(withJSONObject: q) else { print("null"); exit(0) }
+    print(String(decoding: j, as: UTF8.self)); exit(0)
+}
+
+// 测试用：在给定的 home 目录里找 agy CLI，打印路径或 null 就退出（tests/antigravity_quota_probe.sh）
+if let i = CommandLine.arguments.firstIndex(of: "--agy-cli-probe") {
+    let home = i + 1 < CommandLine.arguments.count ? URL(fileURLWithPath: CommandLine.arguments[i + 1]) : FileManager.default.homeDirectoryForCurrentUser
+    print(App.agyCLI(home: home)?.path ?? "null"); exit(0)
+}
+
+// 测试用：真跑一次 agy usage --json（和程序里的退路一样），打印排好版的额度 JSON 就退出。手动实测用
+if CommandLine.arguments.contains("--agy-usage-live-probe") {
+    guard let bin = App.agyCLI() else { print("null（没找到 agy CLI）"); exit(1) }
+    let out = App.runOnce(bin.path, ["--log-file", FileManager.default.temporaryDirectory.appendingPathComponent("crosspet-agy-usage.log").path, "usage", "--json"], timeout: 20)
+    guard let d = out?.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d), let q = App.antigravityUsage(obj),
+          let j = try? JSONSerialization.data(withJSONObject: q) else { print("null（\(bin.path) 没给出额度）"); exit(1) }
+    print("（\(bin.path)）"); print(String(decoding: j, as: UTF8.self)); exit(0)
+}
+
 // 测试用：在本机真问一次 Antigravity 额度（新版 daemon 文件里的令牌，没有就找 ACP 进程；不打印令牌），打印排好版的额度 JSON 就退出。手动实测用
 if CommandLine.arguments.contains("--agy-live-probe") {
     var target: (token: String, port: Int)?

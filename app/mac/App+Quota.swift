@@ -67,6 +67,9 @@ extension App {
     // （pid、httpsPort、csrfToken）；更早的版本在 language_server 的 --csrf_token 参数里。两种都认，新的优先。
     // 都没有时再找 ACP 模式的 Antigravity（`antigravity acp …`，比如 T3 Code 里跑的 agy）：它不写 daemon 文件，
     // 但自己的本机端口上就有同一个额度接口，不要令牌（2026-12-12 实测）。
+    // 一个服务都没有（T3 把闲着的 agy 关了、Antigravity 也没开）或者都问不通时，最后退到 Antigravity CLI 自己的
+    // `agy usage --json`（CLI 1.5.22 起；不开对话、不耗 token，约 4 秒），最多 5 分钟跑一次；两次之间接着显示上次的数（不标旧数据）。
+    // 不读 Google 账号凭据、不直接调 Google 的接口：登录由 CLI 自己从钥匙串取。
 
     func refreshAntigravityQuota() {
         guard ready, defaults.bool(forKey: "agyQuota") else { return }
@@ -76,7 +79,7 @@ extension App {
             let legacy = hub == nil ? self.antigravityServer() : nil
             let acp = hub == nil && legacy == nil ? self.run("/bin/ps", ["-axo", "pid=,command="]).flatMap(Self.antigravityACP) : nil
             guard let (pid, token) = hub.map({ ($0.pid, $0.token) }) ?? legacy ?? acp.map({ ($0, "") }) else {
-                DispatchQueue.main.async { self.pushAgyStale(); self.lastAgyNote = "\(Self.clock()) 没找到 Antigravity 的服务进程（daemon/hub_*.json、启动参数里都没有令牌，也没有 ACP 进程）" }
+                DispatchQueue.main.async { self.lastAgyNote = "\(Self.clock()) 没找到 Antigravity 的服务进程（daemon/hub_*.json、启动参数里都没有令牌，也没有 ACP 进程）"; self.agyUsageFallback() }
                 return
             }
             let ports = self.agyPort?.pid == pid ? [self.agyPort!.port] : hub?.port.map { [$0] } ?? self.listeningPorts(pid)
@@ -84,6 +87,66 @@ extension App {
             DispatchQueue.main.async { self.lastAgyNote = "\(Self.clock()) 找到服务进程（令牌来自\(from)），端口 \(ports.count) 个" }
             self.askAntigravity(pid: pid, token: token, ports: ports)
         }
+    }
+
+    static let agyCLIEvery: TimeInterval = 300
+
+    /// 没有本机服务可问时：跑一次 `agy usage --json`。主线程调用；离上次不到 5 分钟就什么都不做（接着显示上次的数）
+    func agyUsageFallback() {
+        guard defaults.bool(forKey: "agyQuota"), !agyCLIBusy else { return }
+        if let t = agyCLIAt, Date().timeIntervalSince(t) < Self.agyCLIEvery { return }
+        guard let bin = Self.agyCLI() else { pushAgyStale(); lastAgyNote += "；也没找到 agy CLI"; return }
+        agyCLIAt = Date(); agyCLIBusy = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let log = FileManager.default.temporaryDirectory.appendingPathComponent("crosspet-agy-usage.log").path
+            try? FileManager.default.removeItem(atPath: log)   // CLI 往里追加：每次从空的开始，只留最近一次（没问到时看它）
+            let out = Self.runOnce(bin.path, ["--log-file", log, "usage", "--json"], timeout: 20)
+            let q = out.flatMap { $0.data(using: .utf8) }.flatMap { try? JSONSerialization.jsonObject(with: $0) }.flatMap(Self.antigravityUsage)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.agyCLIBusy = false
+                guard let q, let json = try? JSONSerialization.data(withJSONObject: q), let arg = String(data: json, encoding: .utf8) else {
+                    self.lastAgyNote += "；agy usage 没问到"; self.appLog("Gemini 额度：agy usage --json 没问到（\(bin.path)）"); self.pushAgyStale(); return
+                }
+                self.lastAgyNote += "；用 agy usage 问到（\(bin.lastPathComponent)）"
+                self.agyLast = (q, Date()); self.quotaJS("gemini", "setQuota('gemini', \(arg))")
+            }
+        }
+    }
+
+    /// Antigravity CLI：PATH 上常见位置的 agy，没有就用 T3 Code 下载的那份（~/.t3/tools/antigravity-acp/*/versions/*/antigravity，取最新改过的）。
+    /// 从程序坞 / 开机自启打开时 PATH 很短，所以按位置找
+    static func agyCLI(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {
+        let fm = FileManager.default
+        for p in ["/opt/homebrew/bin/agy", "/usr/local/bin/agy", home.appendingPathComponent(".local/bin/agy").path] where fm.isExecutableFile(atPath: p) {
+            return URL(fileURLWithPath: p)
+        }
+        let tools = home.appendingPathComponent(".t3/tools/antigravity-acp")
+        var found: [(URL, Date)] = []
+        for plat in (try? fm.contentsOfDirectory(atPath: tools.path)) ?? [] {
+            let versions = tools.appendingPathComponent(plat).appendingPathComponent("versions")
+            for v in (try? fm.contentsOfDirectory(atPath: versions.path)) ?? [] {
+                let bin = versions.appendingPathComponent(v).appendingPathComponent("antigravity")
+                guard fm.isExecutableFile(atPath: bin.path) else { continue }
+                found.append((bin, (try? fm.attributesOfItem(atPath: bin.path)[.modificationDate] as? Date) ?? .distantPast))
+            }
+        }
+        return found.max { $0.1 < $1.1 }?.0
+    }
+
+    /// `agy usage --json` 的输出（command.data.groups[].buckets[]，字段是 snake_case）换成额度汇总的样子，交给 antigravitySummary 排版
+    static func antigravityUsage(_ obj: Any) -> [String: Any]? {
+        guard let groups = (((obj as? [String: Any])?["command"] as? [String: Any])?["data"] as? [String: Any])?["groups"] as? [[String: Any]] else { return nil }
+        let converted: [[String: Any]] = groups.map { g in
+            let buckets: [[String: Any]] = (g["buckets"] as? [[String: Any]] ?? []).map { b in
+                var o: [String: Any] = ["window": b["window"] ?? "", "displayName": b["name"] ?? ""]
+                if let f = b["remaining_fraction"] { o["remainingFraction"] = f }
+                if let r = b["reset_time"] as? String, !r.isEmpty { o["resetTime"] = r }
+                return o
+            }
+            return ["displayName": g["name"] ?? "", "buckets": buckets]
+        }
+        return antigravitySummary(["response": ["groups": converted]])
     }
 
     static let agyDaemonDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity/daemon")
@@ -146,13 +209,15 @@ extension App {
 
     func run(_ path: String, _ args: [String]) -> String? { Self.runOnce(path, args) }
 
-    static func runOnce(_ path: String, _ args: [String]) -> String? {
+    static func runOnce(_ path: String, _ args: [String], timeout: TimeInterval? = nil) -> String? {
         let p = Process(), pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: path); p.arguments = args
         p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return nil }
+        if let timeout { DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { if p.isRunning { p.terminate() } } }   // 卡住的 CLI 到点结束
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
+        if timeout != nil, p.terminationReason == .uncaughtSignal || p.terminationStatus != 0 { return nil }
         return String(data: data, encoding: .utf8)
     }
 
@@ -172,7 +237,7 @@ extension App {
                     self.askAntigravity(pid: pid, token: token, ports: ports, method: method + 1); return
                 }
                 self.agyPort = nil
-                if ports.count <= 1 { DispatchQueue.main.async { self.pushAgyStale() } }   // 端口都试过了还是没问到
+                if ports.count <= 1 { DispatchQueue.main.async { self.agyUsageFallback() } }   // 端口都试过了还是没问到：退到 CLI
                 self.askAntigravity(pid: pid, token: token, ports: Array(ports.dropFirst()))  // 换下一个端口试
                 return
             }

@@ -85,4 +85,33 @@ printf '  12 /Users/x/My Tools/agy acp\n  15 /usr/local/bin/agy acp --foo\n' > "
 acp "ACP：路径带空格、agy 也认，取最新的 pid" 15
 printf '  20 /usr/local/bin/agy chat\n  21 /bin/zsh -c grep antigravity acp\n  22 /Applications/Antigravity.app/Contents/Resources/bin/language_server --csrf_token x\n  23 /x/antigravity-acp/helper acp\n' > "$D/ps.txt"
 acp "ACP：不是 acp 子命令、grep 自己、language_server、名字不对的都不认" null
+# 一个服务都没有时退到 `agy usage --json`（Antigravity CLI 1.5.22 起，2026-12-12 实测 1.5.29）：字段是 snake_case，换成汇总的样子排版
+usage() {   # 名字 样本 期望（q 是结果）
+  out=$(perl -e 'alarm 5; exec @ARGV' "$BIN" --agy-usage-probe "$F/$2.json" 2>/dev/null || echo '"（没有输出）"')
+  python3 - "$1" "$3" "$out" <<'PY' || fail=1
+import json, sys
+name, expect, out = sys.argv[1:4]
+try: q = json.loads(out)
+except Exception: q = "bad"
+ok = False
+try: ok = bool(eval(expect, {"q": q}))
+except Exception: pass
+print(("PASS" if ok else "FAIL"), name, "" if ok else out)
+sys.exit(0 if ok else 1)
+PY
+}
+usage "CLI：两组四个窗口，5h 没满显示 5h" usage-cli 'q["text"].split(" ｜ ")[0].startswith("Gemini 5小时 剩余 79%") and q["text"].split(" ｜ ")[1].startswith("Claude/GPT") and [b["group"] for b in q["bars"]] == ["Gemini", "Gemini", "Claude/GPT", "Claude/GPT"] and abs(q["bars"][1]["left"] - 0.4178) < 0.001 and "reset" in q["bars"][1] and "reset" not in q["bars"][2]'
+usage "CLI：比例被省略算用完、重置时间空的不写" usage-cli-used-up 'q["bars"][1]["left"] == 0 and q["low"] is True and "reset" not in q["bars"][3]'
+printf '{"status":"ERROR","response":"Please sign in"}' > "$D/bad.json"
+usage_bad=$(perl -e 'alarm 5; exec @ARGV' "$BIN" --agy-usage-probe "$D/bad.json" 2>/dev/null)
+if [ "$usage_bad" = "null" ]; then echo "PASS CLI：没登录的输出不算额度"; else echo "FAIL CLI：没登录的输出不算额度 $usage_bad"; fail=1; fi
+# 找 CLI：PATH 上常见位置没有 agy 时，用 T3 下载的那份里最新的
+H="$D/home"; V="$H/.t3/tools/antigravity-acp/darwin-arm64/versions"
+mkdir -p "$V/old" "$V/new"; printf '#!/bin/sh\n' > "$V/old/antigravity"; cp "$V/old/antigravity" "$V/new/antigravity"; chmod +x "$V/old/antigravity" "$V/new/antigravity"
+touch -t 202001010000 "$V/old/antigravity"
+cli=$("$BIN" --agy-cli-probe "$H" 2>/dev/null)
+if [ "$cli" = "$V/new/antigravity" ]; then echo "PASS 找 CLI：取 T3 里最新的一份"; else echo "FAIL 找 CLI：取 T3 里最新的一份 $cli"; fail=1; fi
+mkdir -p "$H/.local/bin"; cp "$V/new/antigravity" "$H/.local/bin/agy"
+cli=$("$BIN" --agy-cli-probe "$H" 2>/dev/null)
+if [ "$cli" = "$H/.local/bin/agy" ]; then echo "PASS 找 CLI：装了 agy 就用它"; else echo "FAIL 找 CLI：装了 agy 就用它 $cli"; fail=1; fi
 exit $fail
