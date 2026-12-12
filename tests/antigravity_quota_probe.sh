@@ -74,4 +74,15 @@ printf '{"pid":%s,"csrfToken":"tok-noport"}' $ALIVE > "$D/hub_51881.json"
 hub "没写端口：port 不给（程序回头查监听端口）" 'q == {"pid": '$ALIVE', "token": "tok-noport"}'
 echo 'not json' > "$D/hub_51881.json"
 hub "坏文件跳过" 'q["token"] == "tok-old"'
+# ACP 模式（`antigravity acp …`，比如 T3 Code 里的 agy）：不写 daemon 文件，从进程列表找 pid（2026-12-12 实测）
+acp() {   # 名字 期望的 pid（或 null），ps 输出在 $D/ps.txt
+  out=$(perl -e 'alarm 5; exec @ARGV' "$BIN" --agy-acp-probe "$D/ps.txt" 2>/dev/null || echo "（没有输出）")
+  if [ "$out" = "$2" ]; then echo "PASS $1"; else echo "FAIL $1 $out"; fail=1; fi
+}
+printf '  4733 /Users/x/.t3/tools/antigravity-acp/darwin-arm64/versions/262f/antigravity acp --gemini-dir /Users/x/g --app-data-dir antigravity-acp\n  900 /usr/bin/python3 x.py\n' > "$D/ps.txt"
+acp "ACP：T3 下载的 antigravity acp" 4733
+printf '  12 /Users/x/My Tools/agy acp\n  15 /usr/local/bin/agy acp --foo\n' > "$D/ps.txt"
+acp "ACP：路径带空格、agy 也认，取最新的 pid" 15
+printf '  20 /usr/local/bin/agy chat\n  21 /bin/zsh -c grep antigravity acp\n  22 /Applications/Antigravity.app/Contents/Resources/bin/language_server --csrf_token x\n  23 /x/antigravity-acp/helper acp\n' > "$D/ps.txt"
+acp "ACP：不是 acp 子命令、grep 自己、language_server、名字不对的都不认" null
 exit $fail

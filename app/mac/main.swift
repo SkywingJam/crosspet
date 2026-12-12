@@ -48,9 +48,21 @@ if let i = CommandLine.arguments.firstIndex(of: "--agy-hub-probe") {
     print(String(decoding: try! JSONSerialization.data(withJSONObject: o), as: UTF8.self)); exit(0)
 }
 
-// 测试用：在本机真问一次 Antigravity 额度（只用新版 daemon 文件里的令牌，不打印令牌），打印排好版的额度 JSON 就退出。手动实测用
+// 测试用：从一个文件读 `ps -axo pid=,command=` 的输出，打印找到的 ACP 模式 Antigravity 的 pid 或 null 就退出（tests/antigravity_quota_probe.sh）
+if let i = CommandLine.arguments.firstIndex(of: "--agy-acp-probe") {
+    guard i + 1 < CommandLine.arguments.count, let s = try? String(contentsOfFile: CommandLine.arguments[i + 1], encoding: .utf8) else { print("null"); exit(1) }
+    print(App.antigravityACP(s).map { String($0) } ?? "null"); exit(0)
+}
+
+// 测试用：在本机真问一次 Antigravity 额度（新版 daemon 文件里的令牌，没有就找 ACP 进程；不打印令牌），打印排好版的额度 JSON 就退出。手动实测用
 if CommandLine.arguments.contains("--agy-live-probe") {
-    guard let h = App.antigravityHub(dir: App.agyDaemonDir, alive: App.pidAlive), let port = h.port else { print("null（没找到 daemon/hub_*.json）"); exit(1) }
+    var target: (token: String, port: Int)?
+    if let h = App.antigravityHub(dir: App.agyDaemonDir, alive: App.pidAlive), let port = h.port { target = (h.token, port) }
+    else if let ps = App.runOnce("/bin/ps", ["-axo", "pid=,command="]), let pid = App.antigravityACP(ps),
+            let lsof = App.runOnce("/usr/sbin/lsof", ["-nP", "-a", "-p", "\(pid)", "-iTCP", "-sTCP:LISTEN"]),
+            let port = App.ports(fromLsof: lsof).first { target = ("", port); print("（ACP 进程 \(pid)，端口 \(port)）") }
+    guard let (token, port) = target else { print("null（没找到 daemon/hub_*.json，也没有 ACP 进程）"); exit(1) }
+    let h = (token: token, port: port)
     let sem = DispatchSemaphore(value: 0)
     var out = "null"
     URLSession(configuration: .ephemeral, delegate: LocalhostTrust(), delegateQueue: nil)

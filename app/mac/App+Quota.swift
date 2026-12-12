@@ -65,18 +65,22 @@ extension App {
     // 只调额度接口、只取额度数字；令牌只在内存里用，不存盘、不外传。Antigravity 没开就不显示。
     // 令牌在哪：2.34 起（2026-11 实测 2.34.0）不再写在启动参数里，改写进 ~/.gemini/antigravity/daemon/hub_<端口>.json
     // （pid、httpsPort、csrfToken）；更早的版本在 language_server 的 --csrf_token 参数里。两种都认，新的优先。
+    // 都没有时再找 ACP 模式的 Antigravity（`antigravity acp …`，比如 T3 Code 里跑的 agy）：它不写 daemon 文件，
+    // 但自己的本机端口上就有同一个额度接口，不要令牌（2026-12-12 实测）。
 
     func refreshAntigravityQuota() {
         guard ready, defaults.bool(forKey: "agyQuota") else { return }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
             let hub = Self.antigravityHub(dir: Self.agyDaemonDir, alive: Self.pidAlive)
-            guard let (pid, token) = hub.map({ ($0.pid, $0.token) }) ?? self.antigravityServer() else {
-                DispatchQueue.main.async { self.pushAgyStale(); self.lastAgyNote = "\(Self.clock()) 没找到 Antigravity 的服务进程（daemon/hub_*.json 和启动参数里都没有令牌）" }
+            let legacy = hub == nil ? self.antigravityServer() : nil
+            let acp = hub == nil && legacy == nil ? self.run("/bin/ps", ["-axo", "pid=,command="]).flatMap(Self.antigravityACP) : nil
+            guard let (pid, token) = hub.map({ ($0.pid, $0.token) }) ?? legacy ?? acp.map({ ($0, "") }) else {
+                DispatchQueue.main.async { self.pushAgyStale(); self.lastAgyNote = "\(Self.clock()) 没找到 Antigravity 的服务进程（daemon/hub_*.json、启动参数里都没有令牌，也没有 ACP 进程）" }
                 return
             }
             let ports = self.agyPort?.pid == pid ? [self.agyPort!.port] : hub?.port.map { [$0] } ?? self.listeningPorts(pid)
-            let from = hub != nil ? "daemon 文件" : "启动参数"
+            let from = hub != nil ? "daemon 文件" : legacy != nil ? "启动参数" : "ACP 进程，不用令牌"
             DispatchQueue.main.async { self.lastAgyNote = "\(Self.clock()) 找到服务进程（令牌来自\(from)），端口 \(ports.count) 个" }
             self.askAntigravity(pid: pid, token: token, ports: ports)
         }
@@ -118,14 +122,31 @@ extension App {
         return nil
     }
 
+    /// ACP 模式的 Antigravity：可执行文件叫 antigravity 或 agy、第一个参数是 acp（路径里可以有空格）。
+    /// 有几个就取 pid 最大（最新起的）那个，额度是同一个账号的。输入是 `ps -axo pid=,command=` 的输出
+    static func antigravityACP(_ psOutput: String) -> Int32? {
+        let re = try! NSRegularExpression(pattern: #"^\s*(\d+)\s+(?:\S.*/)?(?:antigravity|agy) acp(?: |$)"#)
+        return psOutput.split(separator: "\n").compactMap { sub -> Int32? in
+            let line = String(sub)
+            guard let m = re.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+                  let r = Range(m.range(at: 1), in: line) else { return nil }
+            return Int32(line[r])
+        }.max()
+    }
+
     func listeningPorts(_ pid: Int32) -> [Int] {
-        guard let out = run("/usr/sbin/lsof", ["-nP", "-a", "-p", "\(pid)", "-iTCP", "-sTCP:LISTEN"]) else { return [] }
-        return out.split(separator: "\n").dropFirst().compactMap { line in
+        run("/usr/sbin/lsof", ["-nP", "-a", "-p", "\(pid)", "-iTCP", "-sTCP:LISTEN"]).map(Self.ports(fromLsof:)) ?? []
+    }
+
+    static func ports(fromLsof out: String) -> [Int] {
+        out.split(separator: "\n").dropFirst().compactMap { line in
             line.split(separator: " ").first { $0.contains("127.0.0.1:") }.flatMap { Int($0.split(separator: ":").last ?? "") }
         }
     }
 
-    func run(_ path: String, _ args: [String]) -> String? {
+    func run(_ path: String, _ args: [String]) -> String? { Self.runOnce(path, args) }
+
+    static func runOnce(_ path: String, _ args: [String]) -> String? {
         let p = Process(), pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: path); p.arguments = args
         p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
@@ -177,7 +198,7 @@ extension App {
         req.httpMethod = "POST"
         req.timeoutInterval = 5
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(token, forHTTPHeaderField: "X-Codeium-Csrf-Token")
+        if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "X-Codeium-Csrf-Token") }   // ACP 进程不要令牌
         req.httpBody = #"{"metadata":{"ideName":"antigravity","extensionName":"antigravity","locale":"en"}}"#.data(using: .utf8)
         return req
     }
