@@ -44,7 +44,101 @@ async function visitor(e, extra) {
   await e.advance(100)
 }
 
+// 纪念日（她自己写了台词的认识天数）：aria 写了 days100，bea 没写。firstMet 往前推 days 天
+const DAY = 24 * 3600_000
+async function anniversary({ days, main = 'gpt', ch = 'aria', pats = 0 }) {
+  const e = makePage(), m = manifest()
+  m.characters.aria.milestones = { days100: '一百天啦', pats100: '一百下' }
+  const now = e.run('Date.now()')
+  e.run(`restoreNotebook(${J({ v: 1, installedAt: 0, liveSince: now - 200 * DAY, backfilled: true, chars: { [ch]: { firstMet: now - days * DAY, minutes: 5, rounds: 0, workMs: 0, pats, milestones: { days7: 'x', days30: 'x' } } } })})`)
+  e.run(`init(${J(m)})`)
+  await e.advance(1000)
+  e.run(`setCharacter(${J(main)}, true)`)
+  e.run('setPageHidden(false)')   // 外壳说桌宠看得见；藏着时不看日子
+  await e.advance(1000)
+  return e
+}
+// 过好几天：中间藏着（看得见时特效逐帧跑，假时钟跑不动），最后两分钟露出来
+async function skip(e, ms) {
+  e.run('setPageHidden(true)')
+  for (let left = ms - 120_000; left > 0; left -= 3600_000) await e.advance(Math.min(left, 3600_000))
+  e.run('setPageHidden(false)'); await e.advance(120_000)
+}
+const noted = (e, ch) => JSON.parse(e.run(`localStorage.getItem('crosspet-notebook')`)).chars[ch].milestones
+
 const cases = [
+  ['an_anniversary_with_her_own_line_calls_her_out_and_waits_for_the_click', async () => {
+    const e = await anniversary({ days: 99 })
+    await e.advance(10 * 60_000)
+    assert(!petOf(e, 'aria') && !queue(e)?.length, 'came a day early: ' + J(lastList(e)))
+    await skip(e, DAY)
+    let p = petOf(e, 'aria')
+    assert(p && p.hint === 1, 'not called out with a hint: ' + J(lastList(e)))
+    assert(e.state().charId === 'gpt', 'the main pet changed')
+    assert(noted(e, 'aria').days100, 'not noted: ' + J(noted(e, 'aria')))
+    assert(!e.msgs().some(m => J(m).includes('一百天啦')), 'said before the click')
+    // 三天没点也不丢、不走，也不再来一条
+    await skip(e, 3 * DAY)
+    assert(petOf(e, 'aria')?.hint === 1 && queue(e).length === 1, 'after three days: ' + J([lastList(e), queue(e)]))
+    const n = e.msgs().length
+    assert(e.run(`openMessage('aria', ${J(petOf(e, 'aria').id)})`) === true, 'click not taken')
+    const s = shows(since(e, n))[0]
+    assert(s && s.args[0] === 'happy' && s.args[1] === '一百天啦', 'shown: ' + J(shows(since(e, n))))
+    await e.advance(40_000)
+    assert(leaves(since(e, n)).length === 1 && !queue(e).length, 'did not go home: ' + J(since(e, n).slice(-3)))
+    await skip(e, DAY)
+    assert(!queue(e).length && shows(since(e, n)).length === 1, 'came twice')
+    if (e.errors.length) throw Error(J(e.errors))
+  }],
+  ['an_anniversary_survives_a_restart_unopened', async () => {
+    const e = await anniversary({ days: 100 })
+    await e.advance(61_000)
+    assert(queue(e)?.length === 1, 'queue: ' + J(queue(e)))
+    const item = queue(e)[0]
+    const f = makePage()
+    f.run(`localStorage.setItem('crosspet-message-queue', ${J(J([{ ...item, at: item.at - 5 * DAY }, { ...item, id: 'old', keep: undefined, at: item.at - 5 * DAY }]))})`)
+    await boot(f)
+    await f.advance(5000)
+    assert(J(queue(f).map(x => x.id)) === J(['milestone-days100']) && petOf(f, 'aria')?.hint === 1, 'restored: ' + J([queue(f), lastList(f)]))
+  }],
+  ['an_anniversary_hangs_on_the_main_pet_when_it_is_her', async () => {
+    const e = await anniversary({ days: 100, main: 'aria' })
+    await e.advance(61_000)
+    assert(e.state().charId === 'aria' && e.state().bubble === '…', 'state: ' + J(e.state()))
+    e.run(`handleClick('pat')`)
+    assert(e.state().bubble === '一百天啦', 'line: ' + J(e.state()))
+  }],
+  ['a_hidden_pet_waits_until_it_is_shown_again', async () => {
+    const e = await anniversary({ days: 100 })
+    e.run('setPageHidden(true)')
+    await e.advance(10 * 60_000)
+    assert(!queue(e)?.length && !noted(e, 'aria').days100, 'fired while hidden: ' + J(queue(e)))
+    e.run('setPageHidden(false)')
+    await e.advance(61_000)
+    assert(queue(e)?.length === 1 && petOf(e, 'aria')?.hint === 1, 'after showing: ' + J([queue(e), lastList(e)]))
+  }],
+  ['an_anniversary_hangs_on_an_extra_pet_already_on_the_desktop', async () => {
+    const e = await anniversary({ days: 99 })
+    e.run(`summon('aria')`)
+    await e.advance(5000)
+    const id = petOf(e, 'aria')?.id
+    assert(id && !petOf(e, 'aria').hint, 'aria out: ' + J(lastList(e)))
+    await skip(e, DAY)
+    assert(petOf(e, 'aria')?.id === id && petOf(e, 'aria').hint === 1 && queue(e).length === 1, 'hint: ' + J([lastList(e), queue(e)]))
+  }],
+  ['a_pat_just_after_midnight_does_not_take_the_anniversary_line', async () => {
+    const e = await anniversary({ days: 100, main: 'aria' })
+    e.run(`noteBump('aria', 'pats')`)   // 还没到每分钟那一下
+    assert(queue(e)?.length === 1 && e.state().bubble === '…', 'state: ' + J([queue(e), e.state()]))
+  }],
+  ['pats100_is_still_said_on_the_spot_and_a_character_without_lines_gets_no_message', async () => {
+    const e = await anniversary({ days: 10, main: 'aria', pats: 99 })
+    e.run(`noteBump('aria', 'pats')`)
+    assert(e.state().bubble === '一百下' && !queue(e)?.length, 'pats100: ' + J([e.state(), queue(e)]))
+    const f = await anniversary({ days: 100, ch: 'bea' })
+    await f.advance(5 * 60_000)
+    assert(!petOf(f, 'bea') && !queue(f)?.length, 'bea: ' + J([lastList(f), queue(f)]))
+  }],
   ['message_for_the_main_character_waits_with_a_hint_and_does_not_play', async e => {
     const n = e.msgs().length
     const r = deliver(e, 'gpt')

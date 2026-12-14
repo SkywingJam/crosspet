@@ -620,7 +620,12 @@ function playMessage(character, s, client) {
   const m = MessageEvent.accept({ character, s, characters: manifest.characters, seen, pick, nowMs })
   if (m.skip) { noteVerdict(character, s, 'message-' + m.skip); return m.skip }
   try { localStorage.setItem(MESSAGE_SEEN_KEY, JSON.stringify(MessageEvent.remember(seen, m.id))) } catch {}
-  messageQueue = MessageEvent.enqueue(messageQueue, MessageEvent.queueItem({ character, client, m, s, nowMs }))
+  return hangMessage(MessageEvent.queueItem({ character, client, m, s, nowMs }), s)
+}
+// 进队、挂到她身上（桌面上没有她就叫出来）。返回挂在谁身上
+function hangMessage(item, s) {
+  const { character } = item
+  messageQueue = MessageEvent.enqueue(messageQueue, item)
   saveMessageQueue()
   const r = MessageEvent.route({ character, main: mainCharacter(), pets: companionsState?.pets, gathered })
   noteVerdict(character, s, 'message-' + r.on)
@@ -2326,6 +2331,7 @@ function noteFriendLevel(ch) {
 }
 // 写进去，顺手看小成就；新达成的她说一句（台词：character.json 的 milestones 优先，没有用通用的）
 function noteCommit(store, ch, nowMs) {
+  store = popDayMilestones(store, nowMs)
   const r = Notebook.checkMilestones(store, ch, nowMs, { friendLevel: noteFriendLevel(ch) })
   noteStoreWrite(r.store)
   for (const id of r.reached) {
@@ -2337,6 +2343,24 @@ function noteCommit(store, ch, nowMs) {
       if (p) toShell({ companionCall: { id: p.id, fn: 'chat', args: [line, null] } })
     }
   }
+}
+// 她自己写了台词的「认识 7 / 30 / 100 / 365 天」（character.json 的 milestones）：到那天她不在桌面上也叫出来，和外部消息一样
+// 挂「…」，点开才说；没点开的一直留着。没写台词的、别的小成就照旧（上面的 noteCommit）。返回记下了的 store
+function popDayMilestones(store, nowMs) {
+  for (const [ch, c] of Object.entries(manifest.characters || {})) {
+    const own = c && !c.egg && c.milestones
+    if (!own || typeof own !== 'object') continue
+    const r = Notebook.checkDays(store, ch, nowMs, Object.keys(Notebook.DAYS_AT).filter(id => typeof own[id] === 'string' && own[id].trim()))
+    if (!r.reached.length) continue
+    store = r.store
+    noteStoreWrite(store)   // 先记下再演：中途关掉也不会演两遍
+    for (const id of r.reached) {
+      const line = own[id].trim()
+      hangMessage({ character: ch, client: '', id: 'milestone-' + id, pose: 'happy', line, holdMs: MessageEvent.holdMs(line), at: nowMs, keep: true },
+        { event: 'Milestone', pose: 'happy', ts: nowMs / 1000 })
+    }
+  }
+  return store
 }
 // applyCharState 每条状态都先过这里：开始干活（你发了一句，或者第一条干活的事件）开一轮，Stop 收一轮。
 // 同一条 Stop 送来两次（页面重载、外壳重发状态文件）只算一次：每个角色记着最后算过的 ts
@@ -2379,6 +2403,7 @@ function noteAngry(character) { noteBump(character, 'angry'); friendEvent(charac
 // 在桌面上：主桌宠和站着的额外那几只，页面没藏起来（外壳藏起来 / 屏幕睡了会 setPageHidden）每分钟记一分钟
 setInterval(() => {
   if (role !== 'main' || pageHidden || egg || !manifest.characters) return
+  popDayMilestones(noteStore(), Date.now())   // 要在下面那句给额外几只补记之前：那里只记、不说
   const nowMs = Date.now(), present = presentCharacters().filter(ch => manifest.characters[ch] && !manifest.characters[ch].egg)
   if (!present.length) return
   // 先记按日期、按数字的事（升级、纪念日、节日、昨天很忙、今天被摸得多、隔了好久又碰面）：要用上一次的 pairs.last，所以在 addMinute 之前

@@ -127,6 +127,10 @@ test('读回来 / 定时看：过了 24 小时、格式不对、角色没了或�
   assert.equal(ME.pruneQueue(ok, { nowMs: NOW, characters }), ok)
   assert.deepEqual(ME.pruneQueue(null, { nowMs: NOW }), [])
   assert.deepEqual(ME.pruneQueue({ a: 1 }, { nowMs: NOW }), [])
+  // keep 的不过期（纪念日台词）；角色没了照丢。外部消息带 keep 不认
+  const kept = { ...item('k1'), at: NOW - 30 * ME.QUEUE_KEEP_MS, keep: true }
+  assert.deepEqual(ME.pruneQueue([kept, { ...kept, id: 'k2', character: 'nobody' }], { nowMs: NOW, characters }).map(x => x.id), ['k1'])
+  assert.equal(ME.queueItem({ character: 'aria', client: 'x', m: { id: 'a', pose: 'shy', line: '', holdMs: 8000 }, s: { keep: true }, nowMs: NOW }).keep, undefined)
 })
 
 const run = (visit, steps, start = 0) => {   // steps: [[经过的毫秒, 没点开几条, 正在演]]

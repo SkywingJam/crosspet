@@ -110,6 +110,18 @@
     return { store: put(store, ch, { ...rec, milestones: got, nightHour }), reached }
   }
 
+  // 只看「认识 N 天」里 ids 这几个（她自己写了台词的，index.html 的 popDayMilestones）：到了就记下，别的小成就不动。
+  // 没见过的角色原样返回
+  function checkDays(store, ch, nowMs, ids) {
+    const rec = store && store.chars && store.chars[ch]
+    if (!rec || !rec.firstMet) return { store, reached: [] }
+    const got = rec.milestones || {}
+    const reached = Object.entries(DAYS_AT).filter(([id, n]) => ids.includes(id) && !got[id] && daysBetween(rec.firstMet, nowMs) >= n).map(([id]) => id)
+    if (!reached.length) return { store, reached }
+    const dates = Object.fromEntries(reached.map(id => [id, localDay(addDays(rec.firstMet, DAYS_AT[id]))]))
+    return { store: put(store, ch, { ...recOf(store, ch), milestones: { ...got, ...dates } }), reached }
+  }
+
   const milestoneLabel = (id, rec) => MILESTONES[id].label.replace('{h}', rec.nightHour == null ? '' : rec.nightHour)
 
   // 和她分最高的那一对（还没有一对有分：null）
@@ -212,7 +224,7 @@
     return { ...store, chats: [entry, ...(store.chats || [])].slice(0, CHAT_KEEP) }
   }
 
-  const api = { logChat, CHAT_KEEP, friendsOf, chatsOf, pairKey, empty, recordRound, addMinute, bump, checkMilestones, view, merge, MILESTONES, LEVEL_NAMES, localDay }
+  const api = { logChat, CHAT_KEEP, friendsOf, chatsOf, pairKey, empty, recordRound, addMinute, bump, checkMilestones, checkDays, DAYS_AT, view, merge, MILESTONES, LEVEL_NAMES, localDay }
   root.Notebook = api
   if (typeof module !== 'undefined') module.exports = api
 })(typeof window !== 'undefined' ? window : globalThis)

@@ -59,7 +59,8 @@
 
   // ---- 没点开的消息（队列）----
   // 队列只在主桌宠页面，存 localStorage（crosspet-message-queue），重启后读回来。
-  // 一项：{ character, client, id, pose, line, holdMs, at }，at 是消息的时间（毫秒：发的一方给的 ts，没给就是收到的时间）
+  // 一项：{ character, client, id, pose, line, holdMs, at }，at 是消息的时间（毫秒：发的一方给的 ts，没给就是收到的时间）；
+  // keep: true 的没点开就一直留着、不过期（只有桌宠自己排进来的纪念日台词用，外部消息带了也不认）
 
   // accept 收下的那条 → 队列里的一项
   function queueItem({ character, client, m, s, nowMs }) {
@@ -89,7 +90,7 @@
     if (!Array.isArray(queue)) return []
     const ok = x => !!x && typeof x === 'object' && typeof x.character === 'string' && typeof x.pose === 'string' && !!x.pose
       && typeof x.id === 'string' && typeof x.line === 'string' && Number.isFinite(x.holdMs) && Number.isFinite(x.at)
-      && nowMs - x.at <= QUEUE_KEEP_MS
+      && (x.keep === true || nowMs - x.at <= QUEUE_KEEP_MS)
       && (!characters || (Object.prototype.hasOwnProperty.call(characters, x.character) && !characters[x.character]?.egg))
     const out = queue.filter(ok)
     return out.length === queue.length ? queue : out

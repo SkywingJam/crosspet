@@ -101,6 +101,19 @@ test('小成就：认识 7 天，日期按 firstMet 往后数', () => {
   assert.equal(r.store.chars.claude.milestones.days30, undefined)
 })
 
+test('checkDays：只记点名的那几个认识天数，别的小成就不动；只报一次；没见过的角色原样返回', () => {
+  const s = N.bump(N.addMinute(N.empty(at(10, 1, 0)), ['claude'], at(10, 6, 10)), 'claude', 'pats', at(10, 6, 10))
+  assert.deepEqual(N.checkDays(s, 'claude', at(10, 12, 23), ['days7']).reached, [])
+  const r = N.checkDays(s, 'claude', at(10, 13, 0), ['days7', 'days100'])
+  assert.deepEqual(r.reached, ['days7'])
+  assert.deepEqual(r.store.chars.claude.milestones, { days7: '2026-10-13' })
+  assert.equal(s.chars.claude.milestones.days7, undefined)   // 不改入参
+  assert.equal(N.checkDays(r.store, 'claude', at(10, 14, 0), ['days7']).store, r.store)
+  assert.ok(!N.checkMilestones(r.store, 'claude', at(10, 14, 0), { friendLevel: 0 }).reached.includes('days7'))
+  assert.deepEqual(N.checkDays(s, 'claude', at(11, 20, 0), []).reached, [])
+  assert.equal(N.checkDays(s, 'nobody', at(11, 20, 0), ['days7']).store, s)
+})
+
 test('小成就：凌晨 0–5 点结束的一轮算通宵，记下几点；5 点整不算', () => {
   let s = N.empty(at(10, 1, 0))
   s = N.recordRound(s, 'claude', at(10, 6, 2), at(10, 6, 3, 10))
